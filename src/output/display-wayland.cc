@@ -601,6 +601,16 @@ static bool hints_require_layer_shell() {
          TEST_HINT(hints, window_hints::STICKY);
 }
 
+// Layer surfaces are passive unless Conky has a Lua mouse hook. Leave
+// toplevels alone so the compositor can still focus and move them.
+static bool layer_surface_needs_input() {
+#ifdef BUILD_MOUSE_EVENTS
+  return !conky::lua_mouse_hook.get(*state).empty();
+#else
+  return false;
+#endif
+}
+
 /// @brief Maps the configured `own_window_type` and `own_window_hints` onto a
 /// wlr-layer-shell layer.
 ///
@@ -1010,6 +1020,16 @@ bool display_output_wayland::initialize() {
    * cairo surface of this output (see cimlib_render_cairo). */
   cimlib_init_cpu();
 #endif /* BUILD_IMLIB2 */
+
+  if (use_layer_shell && !layer_surface_needs_input()) {
+    // A null region means the default (infinite) input region, not empty.
+    if (auto *region = wl_compositor_create_region(wl_globals.compositor)) {
+      wl_surface_set_input_region(global_window->surface, region);
+      wl_region_destroy(region);
+    } else {
+      LOG_WARNING("Wayland: could not create an empty input region");
+    }
+  }
 
   wl_surface_commit(global_window->surface);
   wl_display_roundtrip(global_display);
