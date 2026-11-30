@@ -332,6 +332,9 @@ values:
       passed to this function as the first argument. Use this hook for detecting
       mouse input and acting on it. Conky requires that the function declaration
       has a 'conky_' prefix to prevent accidental calls to the wrong function.
+      Wayland layer surfaces pass pointer input through to whatever is beneath
+      them when no mouse hook is configured. Regular Wayland toplevels keep
+      their normal input behavior.
     args:
       - function_name
   - name: lua_shutdown_hook
