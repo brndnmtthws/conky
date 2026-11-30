@@ -32,10 +32,8 @@
 #include "bsdcommon.h"
 
 #include <err.h>
-#include <fcntl.h>
-#include <kvm.h>
+#include <ifaddrs.h>
 #include <limits.h>
-#include <nlist.h>
 #include <paths.h>
 #include <time.h>
 #include <unistd.h>
@@ -53,10 +51,14 @@
 
 #include <net/if.h>
 #include <net/if_types.h>
+#include <netinet/in.h>
 
-static int nkd_init = 0;
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
 static u_int32_t sensvalue;
-static char errbuf[_POSIX2_LINE_MAX];
 
 void prepare_update() {}
 
@@ -89,80 +91,74 @@ int update_meminfo() {
   return 1;
 }
 
+// net_stat uses signed counters (-1 means no usable baseline). NetBSD
+// exposes unsigned 64-bit totals, so clamp values outside that range.
+static double update_net_counter(std::uint64_t bytes, bool up, double elapsed,
+                                 long long &total, long long &previous) {
+  constexpr auto max = std::numeric_limits<long long>::max();
+  const auto current = bytes > static_cast<std::uint64_t>(max)
+                           ? max
+                           : static_cast<long long>(bytes);
+  const auto delta =
+      previous >= 0 && current >= previous ? current - previous : 0;
+  total = current;
+  previous = up ? current : -1;
+  return up ? delta / elapsed : 0.0;
+}
+
 int update_net_stats() {
-  int i;
-  double delta;
-  struct ifnet ifnet;
-  struct ifnet_head ifhead; /* interfaces are in a tail queue */
-  u_long ifnetaddr;
-  static struct nlist namelist[] = {{"_ifnet"}, {nullptr}};
-  static kvm_t *nkd;
+  const double elapsed = current_update_time - last_update_time;
+  if (elapsed <= 0.0001) { return 1; }
 
-  if (!nkd_init) {
-    nkd = kvm_openfiles(nullptr, NULL, NULL, O_RDONLY, errbuf);
-    if (nkd == nullptr) {
-      LOG_ERROR("cannot kvm_openfiles: {}", errbuf);
-      LOG_ERROR("maybe you need to setgid kmem this program?");
-      return 1;
-    } else if (kvm_nlist(nkd, namelist) != 0) {
-      LOG_ERROR("cannot kvm_nlist");
-      return 1;
-    } else {
-      nkd_init = 1;
+  struct ifaddrs *interfaces = nullptr;
+  if (getifaddrs(&interfaces) == -1) {
+    LOG_ERROR("cannot getifaddrs: {}", std::strerror(errno));
+    for (int i = 0; i < MAX_NET_INTERFACES; ++i) {
+      netstats[i].last_read_recv = netstats[i].last_read_trans = -1;
     }
-  }
-
-  if (kvm_read(nkd, (u_long)namelist[0].n_value, (void *)&ifhead,
-               sizeof(ifhead)) < 0) {
-    LOG_ERROR("cannot kvm_read");
     return 1;
   }
 
-  /* get delta */
-  delta = current_update_time - last_update_time;
-  if (delta <= 0.0001) { return 1; }
+  // Text objects register the interfaces they use. Only sample those slots;
+  // do not fill the fixed-size table with unrelated interfaces.
+  for (int i = 0; i < MAX_NET_INTERFACES; ++i) {
+    auto &ns = netstats[i];
+    if (ns.dev == nullptr) { continue; }
 
-  // TODO(gmb)
-  /*
-  for (i = 0, ifnetaddr = (u_long)ifhead.tqh_first;
-       ifnet.if_list.tqe_next && i < 16;
-       ifnetaddr = (u_long)ifnet.if_list.tqe_next, i++) {
-    struct net_stat *ns;
-    long long last_recv, last_trans;
+    const struct if_data *counters = nullptr;
+    bool have_address = false;
+    for (const auto *ifa = interfaces; ifa != nullptr; ifa = ifa->ifa_next) {
+      if (ifa->ifa_addr == nullptr || ifa->ifa_name == nullptr ||
+          std::strcmp(ns.dev, ifa->ifa_name) != 0) {
+        continue;
+      }
 
-    kvm_read(nkd, (u_long)ifnetaddr, (void *)&ifnet, sizeof(ifnet));
-    ns = get_net_stat(ifnet.if_xname, nullptr, NULL);
-    ns->up = 1;
-    last_recv = ns->recv;
-    last_trans = ns->trans;
-
-    if (ifnet.if_ibytes < ns->last_read_recv) {
-      ns->recv +=
-          ((long long)4294967295U - ns->last_read_recv) + ifnet.if_ibytes;
-    } else {
-      ns->recv += (ifnet.if_ibytes - ns->last_read_recv);
+      // AF_LINK carries the counters; AF_INET is a separate list entry.
+      if (ifa->ifa_addr->sa_family == AF_LINK) {
+        ns.up = (ifa->ifa_flags & IFF_UP) != 0;
+        counters = static_cast<const struct if_data *>(ifa->ifa_data);
+      } else if (ifa->ifa_addr->sa_family == AF_INET && !have_address &&
+                 ifa->ifa_addr->sa_len == sizeof(struct sockaddr_in)) {
+        static_assert(sizeof(ns.addr) == sizeof(struct sockaddr_in));
+        std::memcpy(&ns.addr, ifa->ifa_addr, sizeof(ns.addr));
+        have_address = true;
+      }
     }
 
-    ns->last_read_recv = ifnet.if_ibytes;
-
-    if (ifnet.if_obytes < ns->last_read_trans) {
-      ns->trans +=
-          ((long long)4294967295U - ns->last_read_trans) + ifnet.if_obytes;
-    } else {
-      ns->trans += (ifnet.if_obytes - ns->last_read_trans);
+    // The common update loop already clears rates, addresses and up status.
+    // Invalidate the baseline too, so a recreated interface can't spike.
+    if (counters == nullptr) {
+      ns.last_read_recv = ns.last_read_trans = -1;
+      continue;
     }
 
-    ns->last_read_trans = ifnet.if_obytes;
+    ns.recv_speed = update_net_counter(counters->ifi_ibytes, ns.up, elapsed,
+                                       ns.recv, ns.last_read_recv);
+    ns.trans_speed = update_net_counter(counters->ifi_obytes, ns.up, elapsed,
+                                        ns.trans, ns.last_read_trans);
+  }
 
-    ns->recv += (ifnet.if_ibytes - ns->last_read_recv);
-    ns->last_read_recv = ifnet.if_ibytes;
-    ns->trans += (ifnet.if_obytes - ns->last_read_trans);
-    ns->last_read_trans = ifnet.if_obytes;
-
-    ns->recv_speed = (ns->recv - last_recv) / delta;
-    ns->trans_speed = (ns->trans - last_trans) / delta;
-  }*/
-
+  if (interfaces != nullptr) { freeifaddrs(interfaces); }
   return 1;
 }
 
