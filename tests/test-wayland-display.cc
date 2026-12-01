@@ -1,12 +1,12 @@
 #include "catch2/catch.hpp"
 #include "config.h"
 
-#ifdef BUILD_WAYLAND
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "output/wayland-display.hh"
+#include "output/wayland-shell-policy.hh"
 
 namespace {
 struct fake_output {
@@ -165,4 +165,42 @@ TEST_CASE("wayland_output_selection", "[wayland][display]") {
     CHECK_FALSE(conky::select_wayland_output(sparse, "0").has_value());
   }
 }
-#endif
+
+TEST_CASE("wayland_shell_policy", "[wayland][display]") {
+  using conky::wayland_shell;
+  using conky::wayland_window_role;
+
+  SECTION("normal toplevel stays xdg even when layer-shell is available") {
+    auto policy = conky::choose_wayland_shell(true, wayland_window_role::NORMAL,
+                                              false, false, true, true);
+    CHECK(policy.shell == wayland_shell::XDG);
+    CHECK_FALSE(policy.requires_layer_shell);
+  }
+
+  SECTION("positioned intent uses advertised layer-shell") {
+    auto policy = conky::choose_wayland_shell(
+        false, wayland_window_role::POSITIONED, false, false, true, true);
+    CHECK(policy.shell == wayland_shell::LAYER);
+  }
+
+  SECTION("positioned intent records xdg fallback limitation") {
+    auto policy = conky::choose_wayland_shell(
+        false, wayland_window_role::POSITIONED, false, false, false, true);
+    CHECK(policy.shell == wayland_shell::XDG);
+    CHECK(policy.requires_layer_shell);
+  }
+
+  SECTION("above stacking hint requires layer-shell") {
+    auto policy = conky::choose_wayland_shell(true, wayland_window_role::NORMAL,
+                                              true, false, false, true);
+    CHECK(policy.shell == wayland_shell::XDG);
+    CHECK(policy.requires_layer_shell);
+  }
+
+  SECTION("missing both shell protocols is unavailable") {
+    auto policy = conky::choose_wayland_shell(
+        false, wayland_window_role::POSITIONED, false, false, false, false);
+    CHECK(policy.shell == wayland_shell::UNAVAILABLE);
+    CHECK(policy.requires_layer_shell);
+  }
+}

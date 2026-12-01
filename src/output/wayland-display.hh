@@ -32,7 +32,6 @@
 #include <type_traits>
 
 namespace conky {
-
 /// @brief Parsed components of the `display` setting for the Wayland backend.
 struct wayland_display_spec {
   /// Wayland socket name to pass to wl_display_connect(), or empty for the
@@ -42,6 +41,14 @@ struct wayland_display_spec {
   /// 0-based ordinal index. Empty means compositor default (nullptr).
   std::string output_selector;
 };
+struct wayland_capability_probe {
+  bool complete = false;
+  bool xdg_shell = false;
+  bool layer_shell = false;
+  std::string error;
+};
+
+wayland_capability_probe probe_wayland_capabilities(std::string_view display);
 
 namespace detail {
 
@@ -81,12 +88,10 @@ inline std::optional<size_t> parse_nonneg_index(std::string_view s) {
 inline wayland_display_spec parse_wayland_display(std::string_view spec) {
   wayland_display_spec result;
   if (spec.empty()) { return result; }
-
   if (spec[0] == '/') {
     result.socket_name = std::string(spec);
     return result;
   }
-
   constexpr std::string_view kWaylandPrefix = "wayland-";
   if (spec.size() > kWaylandPrefix.size() &&
       spec.substr(0, kWaylandPrefix.size()) == kWaylandPrefix) {
@@ -104,7 +109,6 @@ inline wayland_display_spec parse_wayland_display(std::string_view spec) {
       return result;
     }
   }
-
   if (spec.size() > 1 && spec[0] == ':') {
     std::string_view rest = spec.substr(1);
     size_t dot = rest.find('.');
@@ -119,7 +123,6 @@ inline wayland_display_spec parse_wayland_display(std::string_view spec) {
       return result;
     }
   }
-
   result.output_selector = std::string(spec);
   return result;
 }
@@ -137,7 +140,6 @@ template <typename Container>
 std::optional<size_t> select_wayland_output(const Container &outputs,
                                             std::string_view selector) {
   if (selector.empty()) { return std::nullopt; }
-
   auto get_ptr = [](const auto &entry) {
     using T = std::decay_t<decltype(entry)>;
     if constexpr (std::is_pointer_v<T>) {
@@ -148,7 +150,6 @@ std::optional<size_t> select_wayland_output(const Container &outputs,
       return &entry;
     }
   };
-
   for (size_t i = 0; i < outputs.size(); ++i) {
     const auto *item = get_ptr(outputs[i]);
     if (item != nullptr && item->name == selector) { return i; }

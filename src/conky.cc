@@ -2056,7 +2056,26 @@ static void set_default_configurations() {
   info.users.number = 1;
 }
 
-void load_config_file() {
+void prepare_display_doctor_config() {
+  set_default_configurations();
+  set_current_config();
+  load_config_file(false);
+}
+
+int parse_integer_option(const char *value, const char *description) {
+  char *end = nullptr;
+  errno = 0;
+  long parsed = strtol(value, &end, 10);
+  if (errno == ERANGE || end == value || *end != '\0' || parsed < INT_MIN ||
+      parsed > INT_MAX) {
+    USER_ERR("'{}' is not a valid value for {}", value, description);
+  }
+  return static_cast<int>(parsed);
+}
+
+void load_config_file() { load_config_file(true); }
+
+void load_config_file(bool extract_text) {
   auto _scope = LOG_SCOPE("load_config", {{"path", current_config.string()}});
   LOG_DEBUG("reading contents from config file '{}'", current_config);
 
@@ -2089,6 +2108,7 @@ void load_config_file() {
 #endif
   }
   l.call(0, 0);
+  if (!extract_text) { return; }
 
   l.getglobal("conky");
   l.getfield(-1, "text");
@@ -2172,39 +2192,34 @@ const char *getopt_string =
 #endif
     ;
 
-const struct option longopts[] = {{"help", 0, nullptr, 'h'},
-                                  {"version", 0, nullptr, 'v'},
-                                  {"short-version", 0, nullptr, 'V'},
-                                  {"quiet", 0, nullptr, 'q'},
-                                  {"debug", 0, nullptr, 'D'},
-                                  {"concise", 0, nullptr, 'L'},
-                                  {"config", 1, nullptr, 'c'},
+const struct option longopts[] = {
+    {"help", 0, nullptr, 'h'},          {"version", 0, nullptr, 'v'},
+    {"short-version", 0, nullptr, 'V'}, {"quiet", 0, nullptr, 'q'},
+    {"debug", 0, nullptr, 'D'},         {"concise", 0, nullptr, 'L'},
+    {"config", 1, nullptr, 'c'},
 #ifdef BUILD_BUILTIN_CONFIG
-                                  {"print-config", 0, nullptr, 'C'},
+    {"print-config", 0, nullptr, 'C'},
 #endif
-                                  {"daemonize", 0, nullptr, 'd'},
+    {"daemonize", 0, nullptr, 'd'},
 #if defined(BUILD_X11) || defined(BUILD_WAYLAND)
-                                  {"display", 1, nullptr, 'X'},
+    {"display", 1, nullptr, 'X'},
 #endif /* BUILD_X11 || BUILD_WAYLAND */
 #ifdef BUILD_X11
-                                  {"alignment", 1, nullptr, 'a'},
-                                  {"xinerama-head", 1, nullptr, 'm'},
-                                  {"font", 1, nullptr, 'f'},
+    {"alignment", 1, nullptr, 'a'},     {"xinerama-head", 1, nullptr, 'm'},
+    {"font", 1, nullptr, 'f'},
 #ifdef OWN_WINDOW
-                                  {"own-window", 0, nullptr, 'o'},
+    {"own-window", 0, nullptr, 'o'},
 #endif
-                                  {"double-buffer", 0, nullptr, 'b'},
-                                  {"window-id", 1, nullptr, 'w'},
+    {"double-buffer", 0, nullptr, 'b'}, {"window-id", 1, nullptr, 'w'},
 #endif /* BUILD_X11 */
-                                  {"text", 1, nullptr, 't'},
-                                  {"interval", 1, nullptr, 'u'},
-                                  {"pause", 1, nullptr, 'p'},
+    {"text", 1, nullptr, 't'},          {"interval", 1, nullptr, 'u'},
+    {"pause", 1, nullptr, 'p'},
 #if defined(__linux__) || defined(__FreeBSD__) ||        \
     defined(__FreeBSD_kernel__) || defined(__HAIKU__) || \
     defined(__NetBSD__) || defined(__OpenBSD__)
-                                  {"unique", 0, nullptr, 'U'},
+    {"unique", 0, nullptr, 'U'},
 #endif /* Linux || FreeBSD || Haiku || NetBSD || OpenBSD */
-                                  {nullptr, 0, nullptr, 0}};
+    {"doctor", 0, nullptr, 0x100},      {nullptr, 0, nullptr, 0}};
 
 void setup_inotify() {
 #ifdef HAVE_SYS_INOTIFY_H
@@ -2268,11 +2283,7 @@ void initialisation(int argc, char **argv) {
         text_alignment.lua_set(*state);
         break;
       case 'm':
-        state->pushinteger(strtol(optarg, &conv_end, 10));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid xinerama-head index", optarg);
-        }
-        head_index.lua_set(*state);
+        state->pushinteger(parse_integer_option(optarg, "xinerama-head index"));
         break;
 
 #ifdef OWN_WINDOW
@@ -2309,18 +2320,12 @@ void initialisation(int argc, char **argv) {
         break;
 #ifdef BUILD_X11
       case 'x':
-        state->pushinteger(strtol(optarg, &conv_end, 10));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid value for the X-position", optarg);
-        }
+        state->pushinteger(parse_integer_option(optarg, "X-position"));
         gap_x.lua_set(*state);
         break;
 
       case 'y':
-        state->pushinteger(strtol(optarg, &conv_end, 10));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid value for the Y-position", optarg);
-        }
+        state->pushinteger(parse_integer_option(optarg, "Y-position"));
         gap_y.lua_set(*state);
         break;
 #endif /* BUILD_X11 */
@@ -2369,7 +2374,7 @@ void initialisation(int argc, char **argv) {
   // (e.g. ${color}) queries which backends are actually enabled, which is only
   // known once initialization has been attempted. Initialization runs after
   // fork() because X11/Wayland connections cannot survive crossing a fork().
-  conky::initialize_display_outputs();
+  conky::initialize_display_outputs(*state);
 
   /* generate text and get initial size */
   extract_variable_text(global_text);

@@ -38,6 +38,15 @@ if(BUILD_X11 AND BUILD_XFT)
 endif()
 catch_discover_tests(test-conky)
 
+if(Python3_Interpreter_FOUND)
+  add_dependencies(test-conky conky)
+  add_test(NAME display_doctor_config_no_lua_load
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-display-doctor.py $<TARGET_FILE:conky>)
+  set_tests_properties(display_doctor_config_no_lua_load PROPERTIES
+    TIMEOUT 15 LABELS "integration;display")
+endif()
+
 if(BUILD_X11)
   # Catch2 discovers tests after configuration. Apply the display lock once
   # those tests exist, without serializing the rest of the Catch2 suite.

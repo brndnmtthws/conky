@@ -46,9 +46,11 @@
 #include <wayland-client-protocol.h>
 #include <wlr-layer-shell-client-protocol.h>
 #include <xdg-shell-client-protocol.h>
+#include "wayland-shell-policy.hh"
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
@@ -231,6 +233,119 @@ static void wayland_create_window() {
 }
 
 namespace conky {
+
+namespace {
+struct wayland_probe_state {
+  bool xdg_shell = false;
+  bool layer_shell = false;
+  bool synchronized = false;
+  wl_callback *sync = nullptr;
+};
+
+void probe_global(void *data, wl_registry *registry, uint32_t name,
+                  const char *interface, uint32_t version) {
+  auto *state = static_cast<wayland_probe_state *>(data);
+  if (strcmp(interface, "xdg_wm_base") == 0) { state->xdg_shell = true; }
+  if (strcmp(interface, "zwlr_layer_shell_v1") == 0) {
+    state->layer_shell = true;
+  }
+}
+
+void probe_global_remove(void *, wl_registry *, uint32_t) {}
+
+void probe_sync_done(void *data, wl_callback *callback, uint32_t serial) {
+  auto *state = static_cast<wayland_probe_state *>(data);
+  state->synchronized = true;
+  wl_callback_destroy(callback);
+  state->sync = nullptr;
+}
+
+const wl_registry_listener probe_registry_listener = {probe_global,
+                                                      probe_global_remove};
+const wl_callback_listener probe_callback_listener = {probe_sync_done};
+
+}  // namespace
+
+wayland_capability_probe probe_wayland_capabilities(std::string_view display) {
+  wayland_capability_probe result;
+  std::string display_string(display);
+  auto spec = parse_wayland_display(display_string);
+  wl_display *display_connection = wl_display_connect(
+      spec.socket_name.empty() ? nullptr : spec.socket_name.c_str());
+  if (display_connection == nullptr) {
+    result.error = strerror(errno);
+    return result;
+  }
+
+  wayland_probe_state state;
+  wl_registry *registry = wl_display_get_registry(display_connection);
+  if (registry == nullptr ||
+      wl_registry_add_listener(registry, &probe_registry_listener, &state) <
+          0) {
+    result.error = "could not create Wayland registry";
+  } else {
+    state.sync = wl_display_sync(display_connection);
+    if (state.sync == nullptr ||
+        wl_callback_add_listener(state.sync, &probe_callback_listener, &state) <
+            0) {
+      result.error = "could not synchronize Wayland registry";
+    } else {
+      constexpr auto timeout = std::chrono::milliseconds(1200);
+      const auto deadline = std::chrono::steady_clock::now() + timeout;
+      while (!state.synchronized) {
+        while (wl_display_prepare_read(display_connection) != 0) {
+          if (wl_display_dispatch_pending(display_connection) < 0) {
+            result.error = strerror(errno);
+            break;
+          }
+        }
+        if (state.synchronized) {
+          wl_display_cancel_read(display_connection);
+          break;
+        }
+        if (!result.error.empty()) { break; }
+        if (wl_display_flush(display_connection) < 0 && errno != EAGAIN) {
+          wl_display_cancel_read(display_connection);
+          result.error = strerror(errno);
+          break;
+        }
+
+        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now());
+        if (remaining.count() <= 0) {
+          wl_display_cancel_read(display_connection);
+          result.error = "Wayland registry probe timed out";
+          break;
+        }
+        pollfd fd{wl_display_get_fd(display_connection), POLLIN, 0};
+        int ready = poll(&fd, 1, static_cast<int>(remaining.count()));
+        if (ready > 0) {
+          if (wl_display_read_events(display_connection) < 0) {
+            result.error = strerror(errno);
+            break;
+          }
+        } else {
+          wl_display_cancel_read(display_connection);
+          result.error =
+              ready == 0 ? "Wayland registry probe timed out" : strerror(errno);
+          break;
+        }
+        if (wl_display_dispatch_pending(display_connection) < 0) {
+          result.error = strerror(errno);
+          break;
+        }
+      }
+    }
+  }
+
+  if (state.sync != nullptr) { wl_callback_destroy(state.sync); }
+  if (registry != nullptr) { wl_registry_destroy(registry); }
+  wl_display_disconnect(display_connection);
+  result.complete = state.synchronized && result.error.empty();
+  result.xdg_shell = state.xdg_shell;
+  result.layer_shell = state.layer_shell;
+  return result;
+}
 namespace {
 conky::display_output_wayland wayland_output;
 }  // namespace
@@ -585,22 +700,6 @@ void window_commit_buffer(window *window);
 
 void window_get_width_height(window *window, int *w, int *h);
 
-/// @brief Whether `own_window_hints` request behaviour that only the layer
-/// shell can provide.
-///
-/// xdg-shell toplevels are always compositor-managed: they stack among regular
-/// windows and are bound to a single workspace. Hints asking for the opposite
-/// (`below`/`above` stacking or `sticky` across workspaces) can therefore only
-/// be honoured by mounting the surface on a wlr-layer-shell layer. (Layer
-/// surfaces are also intrinsically skipped by taskbars/pagers, so those hints
-/// need no special handling here.)
-static bool hints_require_layer_shell() {
-  uint16_t hints = own_window_hints.get(*state);
-  return TEST_HINT(hints, window_hints::BELOW) ||
-         TEST_HINT(hints, window_hints::ABOVE) ||
-         TEST_HINT(hints, window_hints::STICKY);
-}
-
 // Layer surfaces are passive unless Conky has a Lua mouse hook. Leave
 // toplevels alone so the compositor can still focus and move them.
 static bool layer_surface_needs_input() {
@@ -922,12 +1021,21 @@ bool display_output_wayland::initialize() {
   // wlr-layer-shell. own_window_hints that only a layer surface can satisfy
   // (below/above/sticky) also force the layer path.
   window_type type = own_window_type.get(*state);
-  bool hints_layer_shell =
-      own_window.get(*state) &&
-      (type == window_type::NORMAL || type == window_type::UTILITY) &&
-      !hints_require_layer_shell();
-  bool use_layer_shell =
-      !hints_layer_shell && wl_globals.layer_shell != nullptr;
+  uint16_t hints = own_window_hints.get(*state);
+  bool ordinary_role =
+      type == window_type::NORMAL || type == window_type::UTILITY;
+  bool force_layer_stacking = TEST_HINT(hints, window_hints::BELOW) ||
+                              TEST_HINT(hints, window_hints::ABOVE);
+  bool force_layer_sticky = TEST_HINT(hints, window_hints::STICKY);
+  auto shell_policy = conky::choose_wayland_shell(
+      own_window.get(*state),
+      ordinary_role
+          ? (type == window_type::NORMAL ? conky::wayland_window_role::NORMAL
+                                         : conky::wayland_window_role::UTILITY)
+          : conky::wayland_window_role::POSITIONED,
+      force_layer_stacking, force_layer_sticky,
+      wl_globals.layer_shell != nullptr, wl_globals.shell != nullptr);
+  bool use_layer_shell = shell_policy.shell == conky::wayland_shell::LAYER;
 
   wl_output *target_output = nullptr;
   wl_globals.selected_output = nullptr;
@@ -990,17 +1098,62 @@ bool display_output_wayland::initialize() {
             namespace_str.c_str(),
         });
   } else {
-    if (!hints_layer_shell) {
+    std::string limitations =
+        "xdg-shell toplevel placement is controlled by the compositor";
+    auto add_limitation = [&limitations](const char *text) {
+      limitations += "; ";
+      limitations += text;
+    };
+    if (type == window_type::DESKTOP || type == window_type::DOCK ||
+        type == window_type::PANEL) {
+      add_limitation("requested desktop/dock/panel placement is unavailable");
+    }
+    if (force_layer_stacking || force_layer_sticky) {
+      add_limitation(
+          "Conky cannot apply the requested stacking or sticky hints with "
+          "xdg-shell");
+    }
+    if (TEST_HINT(hints, window_hints::SKIP_TASKBAR) ||
+        TEST_HINT(hints, window_hints::SKIP_PAGER)) {
+      add_limitation("requested taskbar/pager exclusions are unavailable");
+    }
+    if (type == window_type::DOCK || type == window_type::PANEL) {
+      add_limitation("exclusive work-area reservation is unavailable");
+    }
+    if (!disp_spec.output_selector.empty()) {
+      add_limitation("requested monitor targeting is unavailable");
+    }
+    if (wl_globals.shell != nullptr) {
+      if (shell_policy.requires_layer_shell &&
+          wl_globals.layer_shell == nullptr) {
+        LOG_WARNING(
+            "Wayland: wlr-layer-shell is unavailable; falling back to "
+            "xdg-shell. {}",
+            limitations);
+      } else {
+        LOG_WARNING("Wayland: using xdg-shell for the configured role; {}",
+                    limitations);
+      }
+    } else if (wl_globals.layer_shell != nullptr) {
       LOG_WARNING(
-          "compositor lacks wlr-layer-shell; falling back to an xdg-shell "
-          "toplevel (desktop/dock/panel space reservation unavailable)");
+          "Wayland: xdg-shell is unavailable for the configured toplevel "
+          "role; {}",
+          limitations);
+    } else {
+      LOG_WARNING(
+          "Wayland: neither xdg-shell nor wlr-layer-shell is available; {}",
+          limitations);
     }
     if (wl_globals.shell == nullptr) {
       window_destroy(global_window);
       global_window = nullptr;
       wl_globals.shm = nullptr;
       reset_wayland_connection();
-      SYSTEM_ERR("compositor supports neither wlr-layer-shell nor xdg-shell");
+      if (wl_globals.layer_shell == nullptr) {
+        SYSTEM_ERR("compositor supports neither wlr-layer-shell nor xdg-shell");
+      }
+      SYSTEM_ERR(
+          "compositor lacks xdg-shell required by the configured window role");
       return false;
     }
     global_window->shell =
