@@ -436,6 +436,7 @@ if(BUILD_WAYLAND)
   endmacro()
   
   add_protocol(xdg-shell)
+  add_protocol(xdg-output v1)
   add_protocol(wlr-layer-shell v1)
   add_protocol(viewporter)
   # fractional-scale-v1 is vendored in wl_protocols/ (found first), so the build

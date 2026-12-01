@@ -61,6 +61,7 @@ jobs:
             libxft-dev \
             libxinerama-dev \
             libxml2-dev \
+            libxrandr-dev \
             libxmmsclient-dev \
             libxnvctrl-dev \
             ncurses-dev \

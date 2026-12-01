@@ -31,6 +31,8 @@
 #include <string_view>
 #include <type_traits>
 
+#include "../geometry.h"
+
 namespace conky {
 
 /// @brief Parsed components of the `display` setting for the Wayland backend.
@@ -41,6 +43,23 @@ struct wayland_display_spec {
   /// Target output selector: wl_output name (e.g. "DP-2"), description, or
   /// 0-based ordinal index. Empty means compositor default (nullptr).
   std::string output_selector;
+};
+
+struct wayland_output_geometry {
+  vec2i position = vec2i::Zero();
+  vec2i mode_pixels = vec2i::Zero();
+  int scale = 1;
+  bool swaps_axes = false;
+  std::optional<vec2i> logical_position;
+  std::optional<vec2i> logical_size;
+
+  absolute_rect<int> bounds() const {
+    const auto origin = logical_position.value_or(position);
+    if (logical_size) { return {origin, origin + *logical_size}; }
+    const auto mode =
+        swaps_axes ? vec2i(mode_pixels.y(), mode_pixels.x()) : mode_pixels;
+    return {origin, origin + mode / scale};
+  }
 };
 
 namespace detail {

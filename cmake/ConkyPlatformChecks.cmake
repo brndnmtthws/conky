@@ -668,6 +668,12 @@ if(BUILD_X11)
       set(conky_libs ${conky_libs} ${X11_Xinerama_LIB})
     endif(BUILD_XINERAMA)
 
+    if(X11_Xrandr_FOUND)
+      set(HAVE_XRANDR true)
+      list(APPEND conky_libs ${X11_Xrandr_LIB})
+      list(APPEND conky_includes ${X11_Xrandr_INCLUDE_PATH})
+    endif()
+
     # check for Xfixes
     if(BUILD_XFIXES)
       if(NOT X11_Xfixes_FOUND)
