@@ -134,6 +134,9 @@ static void print_version() {
 #ifdef BUILD_NVIDIA
             << _("  * nvidia\n")
 #endif /* BUILD_NVIDIA */
+#ifdef BUILD_NVIDIA_NVML
+            << _("  * nvidia (NVML)\n")
+#endif /* BUILD_NVIDIA_NVML */
 #ifdef BUILD_BUILTIN_CONFIG
             << _("  * builtin default configuration\n")
 #endif /* BUILD_BUILTIN_CONFIG */
