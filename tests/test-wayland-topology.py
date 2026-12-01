@@ -111,6 +111,24 @@ def main(conky, sway, swaymsg):
             assert ipc("output", fallback, "scale", "1")[0]["success"]
             wayland_socket = wait_for(compositor, compositor_log, lambda: next((sock for sock in path.glob("wayland-*") if sock.is_socket()), None), "Wayland socket did not start")
             env.update(WAYLAND_DISPLAY=wayland_socket.name, WAYLAND_DEBUG="client")
+            one_shot_config = path / "one-shot.lua"
+            one_shot_config.write_text(
+                "conky.config = {output_backend={'wayland', 'console'}, "
+                "own_window=true, own_window_type='panel', total_run_times=1, "
+                f"display='{target}'}};\n"
+                "conky.text = [[One-shot text]];\n"
+            )
+            one_shot = subprocess.run(
+                [conky, "-c", str(one_shot_config)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            assert ".get_layer_surface(" in one_shot.stderr, one_shot.stderr
+            assert one_shot.stdout.splitlines().count("One-shot text") == 1, one_shot
+
             conky_config = path / "conky.lua"
             conky_config.write_text(
                 "conky.config = {output_backend='wayland', own_window=true, "

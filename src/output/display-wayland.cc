@@ -1226,8 +1226,10 @@ bool display_output_wayland::main_loop_wait(double t) {
   wl_display_flush(global_display);
   sync_window_outputs(global_window);
 
-  /* timeout */
-  if (ep_count == 0 && !render_queued) { update_text(); }
+  // A queued redraw can wake epoll early, but must not suppress a due update.
+  if (get_time() >= next_update_time || (ep_count == 0 && !render_queued)) {
+    update_text();
+  }
 
   if (need_to_update != 0) {
     need_to_update = 0;
