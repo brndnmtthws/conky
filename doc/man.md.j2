@@ -127,6 +127,15 @@ file.
 
 :   Increase debugging output, ie. -DD for more debugging.
 
+**\--list-devices**
+
+:   Print examples of hardware selectors and exit without loading a
+    configuration or connecting to a display. Linux lists hwmon sensors.
+    Linux builds with NVML enabled also list NVIDIA GPUs when the driver is
+    available. The XNVCtrl backend does not list GPUs, and non-Linux builds
+    have no discovery providers. The output may include disk serial numbers
+    and GPU UUIDs; review it before sharing.
+
 **-f \| \--font=** **FONT** 
 
 :   Font to use. Only available with build flag BUILD_X11 enabled.

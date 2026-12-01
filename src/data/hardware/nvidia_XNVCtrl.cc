@@ -99,6 +99,7 @@
 #include "../../logging.h"
 #include "NVCtrl/NVCtrl.h"
 #include "NVCtrl/NVCtrlLib.h"
+#include "nvidia-selector.hh"
 
 // Current implementation uses X11 specific system utils
 #include "../../output/x11.h"
@@ -425,6 +426,8 @@ nvidia_display_setting nvidia_display;
 // Evaluate module parameters and prepare query
 int set_nvidia_query(struct text_object *obj, const char *arg,
                      text_node_t special_type) {
+  if (!conky::nvidia::parse_gpu_argument(arg).uuid.empty()) { return 1; }
+
   nvidia_s *nvs;
   int aid;
   int ilen;

@@ -41,11 +41,16 @@
 #include "output/x11.h"
 #endif /* BUILD_X11 */
 
+#ifdef BUILD_NVIDIA_NVML
+#include "data/hardware/nvidia_nvml.h"
+#endif
+
 #ifdef BUILD_CURL
 #include "data/network/ccurl_thread.h"
 #endif /* BUILD_CURL */
 
 #if defined(__linux__)
+#include "data/hardware/hwmon-devices.hh"
 #include "data/os/linux.h"
 #endif /* Linux */
 
@@ -255,6 +260,7 @@ static void print_help(const char *prog_name) {
          "file.\n"
          "   -v, --version             version with build details\n"
          "   -V, --short-version       short version\n"
+         "       --list-devices        list hardware selectors and exit\n"
          "   -q, --quiet               quiet mode\n"
          "   -D, --debug               increase logging output, e.g. -DD for "
          "tracing messages\n"
@@ -370,6 +376,18 @@ int main(int argc, char **argv) {
         return EXIT_SUCCESS;
       case 'V':
         print_short_version();
+        return EXIT_SUCCESS;
+      case option_list_devices:
+#if !defined(__linux__) && !defined(BUILD_NVIDIA_NVML)
+        std::cout << "No hardware discovery providers in this build.\n";
+#endif
+#ifdef __linux__
+        conky::hwmon::list_devices(std::cout, {});
+#endif
+#ifdef BUILD_NVIDIA_NVML
+        list_nvml_devices(std::cout);
+        shutdown_nvml();
+#endif
         return EXIT_SUCCESS;
       case 'c':
         current_config = optarg;

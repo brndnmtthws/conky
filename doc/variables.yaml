@@ -865,12 +865,13 @@ values:
       independently of its hwmon number. Use whole-disk names, not partitions:
       `${hwmon drivetemp@sda temp 1}` and `${hwmon drivetemp@sdb temp 1}`
       distinguish two drives even when their hwmon numbers change on reboot.
-      The module name must match exactly and the match must be unique; a missing
-      or ambiguous match reports an error instead of selecting another drive.
-      This requires the driver's sysfs block-device association (as provided by
-      `drivetemp`). It does not make `sda`/`sdb` persistent disk identities: if
-      Linux renames the disks, update the selectors. Selection occurs when the
-      configuration is loaded; reload it after hotplug or driver reloading.
+      Kernel names like `sda` can still change. To identify a drive across
+      kernel name changes, use the full `/dev/disk/by-id/` symlink for the
+      whole disk, for example `${hwmon drivetemp@/dev/disk/by-id/wwn-0x5000c50012345678 temp 1}`.
+      Both `module@block` and `module@/dev/disk/by-id/<id>` require an exact
+      module name and a unique match in the driver's sysfs block-device
+      association. An unavailable reading shows `N/A`; Conky retries on the
+      next update. Run `conky --list-devices` for available selectors.
       4. Omitted. Then the first hwmon device (hwmon0) will be used.
 
       Parameter type is either `in` or `vol` meaning voltage; `power` meaning
@@ -894,6 +895,7 @@ values:
       range. Temperature values are already converted from millidegrees. Height
       and width default to default_bar_height and default_bar_width
       respectively.
+      If a qualified sensor is unavailable, no bar is drawn.
     args:
       - (height),(width)
       - (dev)
@@ -1681,8 +1683,13 @@ values:
 
       Temperatures are printed as float, all other values as integers.
 
-      **GPU_ID:** Optional parameter to choose the GPU to be used as 0,1,2,3,..
-      Default parameter is 0
+      **GPU_ID:** The GPU index (`0`, `1`, `2`, ...) defaults to `0` when
+      omitted. On Linux builds with NVML enabled, you can put a native GPU
+      UUID in the same position, for example
+      `${nvidia gputemp GPU-01234567-89ab-cdef-0123-456789abcdef}`.
+      Run `conky --list-devices` to copy a UUID. If that GPU or reading is
+      unavailable, Conky shows `N/A` rather than switching to GPU `0`.
+      Conky checks again on the next update.
 
       **Possible arguments:**
 
@@ -1735,8 +1742,8 @@ values:
       default_bar_height and default_bar_width config settings,
       respectively.
 
-      **GPU_ID:** Optional parameter to choose the GPU to be used as 0,1,2,3,..
-      Default parameter is 0
+      **GPU_ID:** See `nvidia` for the GPU index and NVML UUID syntax. If a
+      reading selected by UUID is unavailable, no bar is drawn.
 
       **Note the following arguments are** incompatible:
 
@@ -1766,8 +1773,8 @@ values:
       default to the default_gauge_height and default_gauge_width config
       settings, respectively.
 
-      **GPU_ID:** Optional parameter to choose the GPU to be used as 0,1,2,3,..
-      Default parameter is 0
+      **GPU_ID:** See `nvidia` for the GPU index and NVML UUID syntax. If a
+      reading selected by UUID is unavailable, no gauge is drawn.
 
       For possible arguments see nvidia and nvidiabar.
     args:
@@ -1781,8 +1788,9 @@ values:
       parameters are optional, and default to the default_graph_height and
       default_graph_width config settings, respectively.
 
-      **GPU_ID:** NOT optional. This parameter allows to choose the GPU to be
-      used as 0,1,2,3,..
+      **GPU_ID:** Required. See `nvidia` for the GPU index and NVML UUID syntax.
+      If a reading selected by UUID is unavailable, Conky skips drawing the
+      graph and does not record a sample.
 
       For possible arguments see nvidia and nvidiabar. To learn more about the
       -t -l -x -y and gradient color options, see execgraph.

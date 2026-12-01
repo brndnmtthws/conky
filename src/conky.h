@@ -413,6 +413,7 @@ extern int first_pass;
 extern int argc_copy;
 extern char **argv_copy;
 
+constexpr int option_list_devices = 0x102;
 extern const char *getopt_string;
 extern const struct option longopts[];
 
