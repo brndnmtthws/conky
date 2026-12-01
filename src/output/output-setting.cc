@@ -32,6 +32,7 @@
 #include "output-setting.hh"
 
 #include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <optional>
 #include <set>
@@ -229,8 +230,8 @@ constexpr bool is_built(output_t output) {
 
 // Graphical surfaces and the full-screen terminal UI are mutually exclusive;
 // at most one of these may be active at a time.
-constexpr output_t PRIMARY_OUTPUTS[] = {output_t::X11, output_t::WAYLAND,
-                                        output_t::NCURSES};
+constexpr std::array PRIMARY_OUTPUTS{output_t::X11, output_t::WAYLAND,
+                                     output_t::NCURSES};
 
 bool has_no_primary(std::set<output_t> &outputs) {
   for (output_t primary : PRIMARY_OUTPUTS) {
@@ -436,13 +437,14 @@ void validate_output_settings(lua::state &config) {
   // silently replace a working widget with a secondary or fallback output.
   auto requested = output_backend_setting.get(config);
   apply_legacy_hints(requested, config);
-  const bool has_supported_primary = std::ranges::any_of(
-      PRIMARY_OUTPUTS,
+  const bool has_supported_primary = std::any_of(
+      PRIMARY_OUTPUTS.begin(), PRIMARY_OUTPUTS.end(),
       [&](auto type) { return requested.contains(type) && is_built(type); });
   for (auto type : requested) {
     if (!is_built(type) &&
-        !(has_supported_primary && std::ranges::find(PRIMARY_OUTPUTS, type) !=
-                                       std::end(PRIMARY_OUTPUTS))) {
+        !(has_supported_primary &&
+          std::find(PRIMARY_OUTPUTS.begin(), PRIMARY_OUTPUTS.end(), type) !=
+              PRIMARY_OUTPUTS.end())) {
       USER_ERR("output '{}' is not supported in this build", type);
     }
   }

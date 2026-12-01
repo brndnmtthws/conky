@@ -192,8 +192,8 @@ static MHD_Daemon *start_listener(unsigned short port) {
 
 bool http_prepare_reload(lua::state &config) {
   auto port = http_port.get(config);
-  const bool already_http = std::ranges::any_of(
-      active_display_outputs,
+  const bool already_http = std::any_of(
+      active_display_outputs.begin(), active_display_outputs.end(),
       [](const auto *output) { return output->type == output_t::HTTP; });
   retain_listener = already_http && httpd != nullptr && port == active_port;
   if (retain_listener) { return true; }

@@ -210,8 +210,8 @@ display_output_x11::display_output_x11()
 bool x11_prepare_reload(lua::state &config) {
   const auto name = display_name.get(config);
   const char *selected = XDisplayName(name.empty() ? nullptr : name.c_str());
-  const bool already_x11 = std::ranges::any_of(
-      active_display_outputs,
+  const bool already_x11 = std::any_of(
+      active_display_outputs.begin(), active_display_outputs.end(),
       [](const auto *output) { return output->type == output_t::X11; });
   const char *current = display != nullptr ? XDisplayString(display) : nullptr;
   reuse_display = already_x11 && display != nullptr && selected != nullptr &&

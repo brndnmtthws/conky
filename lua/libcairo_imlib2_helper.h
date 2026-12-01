@@ -28,7 +28,7 @@
 #include <Imlib2.h>
 #include <cairo.h>
 
-#include "logging.h"
+#include <spdlog/spdlog.h>
 
 void cairo_place_image(const char *file, cairo_t *cr, int x, int y, int width,
                        int height, double alpha) {
@@ -37,18 +37,18 @@ void cairo_place_image(const char *file, cairo_t *cr, int x, int y, int width,
   cairo_surface_t *result;
 
   if (!file) {
-    LOG_ERROR("file argument is null");
+    SPDLOG_ERROR("file argument is null");
     return;
   }
 
   if (!cr) {
-    LOG_ERROR("cairo context is null");
+    SPDLOG_ERROR("cairo context is null");
     return;
   }
 
   image = (Imlib_Image *)imlib_load_image(file);
   if (!image) {
-    LOG_ERROR("can't load image '{}'", file);
+    SPDLOG_ERROR("can't load image '{}'", file);
     return;
   }
 
@@ -57,7 +57,7 @@ void cairo_place_image(const char *file, cairo_t *cr, int x, int y, int width,
   h = imlib_image_get_height();
 
   if ((w <= 0) && (h <= 0)) {
-    LOG_ERROR("image '{}' has 0 size", file);
+    SPDLOG_ERROR("image '{}' has 0 size", file);
     return;
   }
 
@@ -66,7 +66,7 @@ void cairo_place_image(const char *file, cairo_t *cr, int x, int y, int width,
   /* create temporary image */
   premul = imlib_create_image(width, height);
   if (!premul) {
-    LOG_ERROR("can't create premultiplied image for '{}'", file);
+    SPDLOG_ERROR("can't create premultiplied image for '{}'", file);
     return;
   }
 
@@ -110,23 +110,23 @@ void cairo_draw_image(const char *file, cairo_surface_t *cs, int x, int y,
   double scaled_w, scaled_h;
 
   if (!file) {
-    LOG_ERROR("file argument is null");
+    SPDLOG_ERROR("file argument is null");
     return;
   }
 
   if (!cs) {
-    LOG_ERROR("cairo surface is null");
+    SPDLOG_ERROR("cairo surface is null");
     return;
   }
 
   if ((scale_x <= 0.0) && (scale_y <= 0.0)) {
-    LOG_ERROR("image scale is 0 for '{}'", file);
+    SPDLOG_ERROR("image scale is 0 for '{}'", file);
     return;
   }
 
   Imlib_Image *image = (Imlib_Image *)imlib_load_image(file);
   if (!image) {
-    LOG_ERROR("can't load image '{}'", file);
+    SPDLOG_ERROR("can't load image '{}'", file);
     return;
   }
 
@@ -135,7 +135,7 @@ void cairo_draw_image(const char *file, cairo_surface_t *cs, int x, int y,
   h = imlib_image_get_height();
 
   if ((w <= 0) && (h <= 0)) {
-    LOG_ERROR("image '{}' has 0 size", file);
+    SPDLOG_ERROR("image '{}' has 0 size", file);
     return;
   }
 
@@ -143,7 +143,8 @@ void cairo_draw_image(const char *file, cairo_surface_t *cs, int x, int y,
   scaled_h = *return_scale_h = scale_y * (double)h;
 
   if ((scaled_w <= 0.0) && (scaled_h <= 0.0)) {
-    LOG_ERROR("scaled image '{}' has 0 size ({}x{})", file, scaled_w, scaled_h);
+    SPDLOG_ERROR("scaled image '{}' has 0 size ({}x{})", file, scaled_w,
+                 scaled_h);
     return;
   }
 
