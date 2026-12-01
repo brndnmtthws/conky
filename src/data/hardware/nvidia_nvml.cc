@@ -115,15 +115,15 @@ void init_nvml() {
   init.is_init = true;
 
   constexpr unsigned int dvsize = NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE;
-  init.driver_version.resize(dvsize, 0);
+  char driver_version[dvsize]{};
 
-  ret = nvmlSystemGetDriverVersion(init.driver_version.data(), dvsize);
+  ret = nvmlSystemGetDriverVersion(driver_version, dvsize);
   if (ret != NVML_SUCCESS) {
     LOG_WARNING("Unable to get NVIDIA driver version: {}",
                 nvml_error_string(ret));
     return;
   }
-  init.driver_version.resize(std::strlen(init.driver_version.c_str()));
+  init.driver_version = driver_version;
   LOG_DEBUG("NVIDIA driver version is {}", init.driver_version);
 
   constexpr unsigned int nvmlsize = NVML_SYSTEM_NVML_VERSION_BUFFER_SIZE;
