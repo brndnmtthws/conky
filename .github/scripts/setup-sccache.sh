@@ -1,70 +1,54 @@
 #!/bin/sh
 
-export SCCACHE_VERSION="${SCCACHE_VERSION:=0.9.1}"
+set -eu
 
-export sccache_arch="x86_64"
-if [ "$RUNNER_ARCH" = "X86" ]; then
-    export sccache_arch="i686"
-elif [ "$RUNNER_ARCH" = "X64" ]; then
-    export sccache_arch="x86_64"
-elif [ "$RUNNER_ARCH" = "ARM" ]; then
-    export sccache_arch="armv7"
-elif [ "$RUNNER_ARCH" = "ARM64" ]; then
-    export sccache_arch="aarch64"
+bin_dir="$RUNNER_TEMP/sccache-bin"
+if [ "${1:-}" = --enable ]; then
+    # Start only after the disk cache has been restored. If startup fails,
+    # leave the binary off PATH so CMake can build without it.
+    "$bin_dir/sccache" --start-server
+    # Keep paths embedded in cached objects independent of the checkout root.
+    path_map="\"-ffile-prefix-map=$GITHUB_WORKSPACE=.\""
+    printf 'CFLAGS=%s\nCXXFLAGS=%s\n' \
+        "${CFLAGS:+$CFLAGS }$path_map" "${CXXFLAGS:+$CXXFLAGS }$path_map" >> "$GITHUB_ENV"
+    printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+    exit 0
 fi
 
-install_sccache() {
-    export sccache_archive="sccache-v$SCCACHE_VERSION-$sccache_arch-$sccache_os"
-    export sccache_url="https://github.com/mozilla/sccache/releases/download/v$SCCACHE_VERSION/$sccache_archive.tar.gz"
+case "$RUNNER_ARCH" in
+    X86) arch=i686 ;;
+    X64) arch=x86_64 ;;
+    ARM) arch=armv7 ;;
+    ARM64) arch=aarch64 ;;
+    *) echo "Unsupported sccache architecture: $RUNNER_ARCH" >&2; exit 1 ;;
+esac
 
-    echo "Downloading $sccache_url..."
-    if ! wget -q "$sccache_url"; then
-        echo "Can't download $sccache_url." >2
-        exit 1
-    fi
-    echo "Extracting $sccache_archive.tar.gz..."
-    if ! tar -xzf "$sccache_archive.tar.gz" >/dev/null; then
-        echo "Can't extract $sccache_archive.tar.gz" >2
-        exit 1
-    fi
-    chmod +x "$sccache_archive/sccache"
-    sudo cp "$sccache_archive/sccache" "/usr/local/bin/sccache"
-    rm -rf "$sccache_archive.tar.gz"
-    rm -rf "$sccache_archive"
-}
+case "$RUNNER_OS/$RUNNER_ARCH" in
+    Linux/ARM) platform=unknown-linux-musleabi ;;
+    Linux/*) platform=unknown-linux-musl ;;
+    macOS/*) platform=apple-darwin ;;
+    *) echo "Unsupported sccache platform: $RUNNER_OS" >&2; exit 1 ;;
+esac
 
-export sccache_os="unknown-linux-musl"
-if [ "$RUNNER_OS" = "Linux" ]; then
-    export sccache_os="unknown-linux-musl"
-    if [ "$RUNNER_ARCH" = "ARM" ]; then
-        export sccache_os="unknown-linux-musleabi"
-    fi
-    if ! install_sccache; then
-        echo "Unable to install sccache!" >2
-        exit 1
-    fi
-elif [ "$RUNNER_OS" = "macOS" ]; then
-    export sccache_os="apple-darwin"
-    if ! install_sccache; then
-        echo "Unable to install sccache!" >2
-        exit 1
-    fi
-elif [ "$RUNNER_OS" = "Windows" ]; then
-    export sccache_os="pc-windows-msvc"
-    if ! install_sccache; then
-        echo "Unable to install sccache!" >2
-        exit 1
-    fi
+archive="sccache-v${SCCACHE_VERSION:?}-$arch-$platform"
+url="https://github.com/mozilla/sccache/releases/download/v$SCCACHE_VERSION/$archive.tar.gz"
+tmp=$(mktemp -d "$RUNNER_TEMP/sccache.XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+
+echo "Downloading $url"
+curl --fail --silent --show-error --location \
+    --retry 2 --retry-all-errors --retry-max-time 30 \
+    --connect-timeout 5 --max-time 20 \
+    --output "$tmp/$archive.tar.gz" "$url"
+tar -xzf "$tmp/$archive.tar.gz" -C "$tmp" "$archive/sccache"
+
+mkdir -p "$bin_dir" "$HOME/.sccache"
+install -m 755 "$tmp/$archive/sccache" "$bin_dir/sccache"
+"$bin_dir/sccache" --version
+
+printf 'SCCACHE_DIR=%s\nSCCACHE_BASEDIRS=%s\n' \
+    "$HOME/.sccache" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+if [ "${RUNNER_DEBUG:-}" = 1 ]; then
+    echo "SCCACHE_RECACHE=true" >> "$GITHUB_ENV"
+    echo "Ignoring cached compilation artifacts in debug mode"
 fi
-
-echo "sccache installed."
-
-# Configure
-mkdir $HOME/.sccache
-echo "SCCACHE_DIR=$HOME/.sccache" >>$GITHUB_ENV
-if [ "$RUNNER_DEBUG" = "1" ]; then
-    echo "Running with debug output; cached binary artifacts will be ignored to produce a cleaner build"
-    echo "SCCACHE_RECACHE=true" >>$GITHUB_ENV
-fi
-
-echo "sccache configured."

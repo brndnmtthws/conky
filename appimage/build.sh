@@ -9,15 +9,19 @@ if [ "$1" == "--debug" ]; then
     export NO_STRIP=1 # disable strip in linuxdeploy
 fi
 
-# building in temporary directory to keep system clean
-# use RAM disk if possible (as in: not building on CI system like Travis, and RAM disk is available)
-if [ "$CI" == "" ] && [ -d /dev/shm ]; then
-    TEMP_BASE=/dev/shm
+# CI keeps generated headers and debug paths under the sccache workspace root.
+# Local builds use a temporary directory, on a RAM disk if available.
+if [ -n "${APPIMAGE_BUILD_DIR:-}" ]; then
+    BUILD_DIR=$APPIMAGE_BUILD_DIR
+    mkdir -- "$BUILD_DIR"
 else
-    TEMP_BASE=/tmp
+    if [ -z "$CI" ] && [ -d /dev/shm ]; then
+        TEMP_BASE=/dev/shm
+    else
+        TEMP_BASE=/tmp
+    fi
+    BUILD_DIR=$(mktemp -d -p "$TEMP_BASE" AppImageLauncher-build-XXXXXX)
 fi
-
-BUILD_DIR=$(mktemp -d -p "$TEMP_BASE" AppImageLauncher-build-XXXXXX)
 
 # make sure to clean up build dir, even if errors occur
 cleanup () {
@@ -73,11 +77,18 @@ cmake -G Ninja                         \
 cmake --build .
 cmake --install .
 
+download_asset() {
+    curl --fail --silent --show-error --location \
+        --retry 2 --retry-all-errors --retry-max-time 30 \
+        --connect-timeout 5 --max-time 45 \
+        --output "$2" "https://github.com/$1/releases/download/continuous/$2"
+}
+
 # linuxdeploy/appimagetool publish per-arch AppImages; the tool names follow
 # uname -m (x86_64/aarch64), matching the runner architecture.
 TOOL_ARCH=$(uname -m)
 LINUXDEPLOY="linuxdeploy-${TOOL_ARCH}.AppImage"
-wget "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/${LINUXDEPLOY}"
+download_asset linuxdeploy/linuxdeploy "$LINUXDEPLOY"
 
 # make them executable
 chmod +x "${LINUXDEPLOY}"
@@ -92,16 +103,21 @@ chmod +x "${LINUXDEPLOY}"
 cp "$REPO_ROOT/data/logo/conky-logomark-violet.png" AppDir/conky-logomark-violet.png
 
 APPIMAGETOOL="appimagetool-${TOOL_ARCH}.AppImage"
-wget "https://github.com/AppImage/appimagetool/releases/download/continuous/${APPIMAGETOOL}"
+download_asset AppImage/appimagetool "$APPIMAGETOOL"
 
 chmod +x "${APPIMAGETOOL}"
 
+# Download the runtime ourselves so transient HTTP failures get retried too.
+RUNTIME="runtime-${TOOL_ARCH}"
+download_asset AppImage/type2-runtime "$RUNTIME"
+
+appimagetool_args=(--runtime-file "$RUNTIME")
+
 GPG_KEY=C793F1BA
 if gpg --list-keys ${GPG_KEY}; then
-  ./"${APPIMAGETOOL}" AppDir --sign --sign-key ${GPG_KEY}
-else
-  ./"${APPIMAGETOOL}" AppDir
+    appimagetool_args+=(--sign --sign-key "$GPG_KEY")
 fi
+./"$APPIMAGETOOL" "${appimagetool_args[@]}" AppDir
 
 mv conky*.AppImage "$OLD_CWD"
 
