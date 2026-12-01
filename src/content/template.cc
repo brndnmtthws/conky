@@ -28,11 +28,23 @@
  */
 #include <cctype>
 #include <cstdlib>
+#include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 #include "../conky.h"
 #include "../logging.h"
 
 namespace {
+using buffer = std::unique_ptr<char, decltype(&std::free)>;
+
+void resize(buffer &text, size_t size) {
+  auto *resized = static_cast<char *>(std::realloc(text.get(), size));
+  if (!resized) { throw std::bad_alloc(); }
+  text.release();
+  text.reset(resized);
+}
+
 conky::simple_config_setting<std::string> _template[10] = {
     {"template0", std::string(), true}, {"template1", std::string(), true},
     {"template2", std::string(), true}, {"template3", std::string(), true},
@@ -46,60 +58,44 @@ conky::simple_config_setting<std::string> _template[10] = {
  * The field templates is used for substituting the \N occurrences. Set it to
  * nullptr to leave them as they are.
  */
-static char *backslash_escape(const char *src, char **templates,
-                              unsigned int template_count) {
-  char *src_dup;
-  const char *p;
-  unsigned int dup_idx = 0, dup_len;
-
-  dup_len = strlen(src) + 1;
-  src_dup = static_cast<char *>(malloc(dup_len * sizeof(char)));
-
-  p = src;
-  while (*p != 0) {
+static std::string backslash_escape(const char *src,
+                                    const std::vector<std::string> *templates) {
+  std::string result;
+  result.reserve(strlen(src));
+  for (const char *p = src; *p; ++p) {
     switch (*p) {
       case '\\':
         if (*(p + 1) == 0) { break; }
         if (*(p + 1) == '\\') {
-          src_dup[dup_idx++] = '\\';
+          result += '\\';
           p++;
         } else if (*(p + 1) == ' ') {
-          src_dup[dup_idx++] = ' ';
+          result += ' ';
           p++;
         } else if (*(p + 1) == 'n') {
-          src_dup[dup_idx++] = '\n';
+          result += '\n';
           p++;
         } else if (templates != nullptr) {
           unsigned int tmpl_num;
           int digits;
           if ((sscanf(p + 1, "%u%n", &tmpl_num, &digits) <= 0) ||
-              (tmpl_num > template_count)) {
+              (tmpl_num > templates->size())) {
             break;
           }
           if (tmpl_num == 0) {
-            free(nullptr);
-            free(nullptr);
             USER_ERR(
                 "invalid template argument \\0; arguments must start at \\1");
           }
-          dup_len += strlen(templates[tmpl_num - 1]);
-          src_dup =
-              static_cast<char *>(realloc(src_dup, dup_len * sizeof(char)));
-          snprintf(src_dup + dup_idx, dup_len - dup_idx, "%s",
-                   templates[tmpl_num - 1]);
-          dup_idx += strlen(templates[tmpl_num - 1]);
+          result += (*templates)[tmpl_num - 1];
           p += digits;
         }
         break;
       default:
-        src_dup[dup_idx++] = *p;
+        result += *p;
         break;
     }
-    p++;
   }
-  src_dup[dup_idx++] = '\0';
-  src_dup = static_cast<char *>(realloc(src_dup, dup_idx * sizeof(char)));
-  return src_dup;
+  return result;
 }
 
 /* handle_template_object - core logic of the template object
@@ -113,27 +109,26 @@ static char *backslash_escape(const char *src, char **templates,
  * ${template2 root /}
  * ${template2 cdrom /mnt/cdrom}
  */
-static char *handle_template(const char *tmpl, const char *args) {
-  char *args_dup = nullptr;
-  char *p, *p_old;
-  char **argsp = nullptr;
-  unsigned int argcnt = 0, template_idx, i;
-  char *eval_text;
-
-  if ((sscanf(tmpl, "template%u", &template_idx) != 1) ||
-      (template_idx >= MAX_TEMPLATES)) {
-    return nullptr;
+static std::optional<std::string> handle_template(const char *tmpl,
+                                                  const char *args,
+                                                  lua::state &config) {
+  unsigned int template_idx;
+  if (sscanf(tmpl, "template%u", &template_idx) != 1 ||
+      template_idx >= MAX_TEMPLATES) {
+    return std::nullopt;
   }
 
+  std::vector<std::string> values;
   if (args != nullptr) {
-    args_dup = strdup(args);
-    p = args_dup;
+    const buffer input(strdup(args), std::free);
+    auto *args_dup = input.get();
+    auto *p = args_dup;
     while (*p != 0) {
       while ((*p != 0) && (*p == ' ' && (p == args_dup || *(p - 1) != '\\'))) {
         p++;
       }
       if (p > args_dup && *(p - 1) == '\\') { p--; }
-      p_old = p;
+      const auto *token = p;
       while ((*p != 0) && (*p != ' ' || (p > args_dup && *(p - 1) == '\\'))) {
         p++;
       }
@@ -141,38 +136,29 @@ static char *handle_template(const char *tmpl, const char *args) {
         (*p) = '\0';
         p++;
       }
-      argsp = static_cast<char **>(realloc(argsp, ++argcnt * sizeof(char *)));
-      argsp[argcnt - 1] = p_old;
-    }
-    for (i = 0; i < argcnt; i++) {
-      char *tmp;
-      tmp = backslash_escape(argsp[i], nullptr, 0);
-      LOG_TRACE("{}: substituted arg '{}' to '{}'", tmpl, argsp[i], tmp);
-      argsp[i] = tmp;
+      auto value = backslash_escape(token, nullptr);
+      LOG_TRACE("{}: substituted arg '{}' to '{}'", tmpl, token, value);
+      values.push_back(std::move(value));
     }
   }
 
-  eval_text = backslash_escape(_template[template_idx].get(*state).c_str(),
-                               argsp, argcnt);
-  LOG_DEBUG("substituted {}, output is '{}'", tmpl, eval_text);
-  free(args_dup);
-  for (i = 0; i < argcnt; i++) { free(argsp[i]); }
-  free(argsp);
-  return eval_text;
+  auto result = backslash_escape(_template[template_idx].get(config).c_str(),
+                                 args ? &values : nullptr);
+  LOG_DEBUG("substituted {}, output is '{}'", tmpl, result);
+  return result;
 }
 
 /* Search inbuf and replace all found template object references
  * with the substituted value. */
-char *find_and_replace_templates(const char *inbuf) {
-  char *outbuf, *indup, *p, *o, *templ, *args, *tmpl_out;
-  int stack, outlen;
-
-  outlen = strlen(inbuf) + 1;
-  o = outbuf = static_cast<char *>(calloc(outlen, sizeof(char)));
-  memset(outbuf, 0, outlen * sizeof(char));
-
-  p = indup = strdup(inbuf);
+char *find_and_replace_templates(const char *inbuf, lua::state &config,
+                                 bool strict) {
+  size_t outlen = strlen(inbuf) + 1;
+  buffer outbuf(static_cast<char *>(malloc(outlen)), std::free);
+  const buffer input(strdup(inbuf), std::free);
+  auto *o = outbuf.get();
+  auto *p = input.get();
   while (*p != 0) {
+    char *templ, *args;
     while ((*p != 0) && *p != '$') { *(o++) = *(p++); }
 
     if ((*p) == 0) { break; }
@@ -197,7 +183,7 @@ char *find_and_replace_templates(const char *inbuf) {
         args = p;
       }
 
-      stack = 1;
+      int stack = 1;
       while ((*p != 0) && stack > 0) {
         if (*p == '{') {
           stack++;
@@ -221,25 +207,23 @@ char *find_and_replace_templates(const char *inbuf) {
       }
       args = nullptr;
     }
-    tmpl_out = handle_template(templ, args);
-    if (tmpl_out != nullptr) {
-      int len = strlen(tmpl_out);
-      outlen += len;
-      *o = '\0';
-      outbuf = static_cast<char *>(realloc(outbuf, outlen * sizeof(char)));
-      strcat(outbuf, tmpl_out);
-      free(tmpl_out);
-      o = outbuf + strlen(outbuf);
+    if (auto expansion = handle_template(templ, args, config)) {
+      if (!expansion->empty()) {
+        const auto offset = o - outbuf.get();
+        outlen += expansion->size();
+        resize(outbuf, outlen);
+        o = outbuf.get() + offset;
+        memcpy(o, expansion->data(), expansion->size());
+        o += expansion->size();
+      }
     } else {
+      if (strict) { USER_ERR("invalid template reference '{}'", templ); }
       LOG_ERROR("failed to handle template '{}' with args '{}'", templ,
                 args ? args : "(none)");
     }
   }
   *o = '\0';
-  outbuf =
-      static_cast<char *>(realloc(outbuf, (strlen(outbuf) + 1) * sizeof(char)));
-  free(indup);
-  return outbuf;
+  return outbuf.release();
 }
 
 /* check text for any template object references */

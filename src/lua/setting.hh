@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 #include "../logging.h"
 #include "luamm.hh"
@@ -40,6 +41,8 @@ namespace conky {
  * stack on exit:  | ... |
  */
 void set_config_settings(lua::state &l);
+// Validate raw settings and normalize aliases without running any setters.
+void validate_config_settings(lua::state &l);
 
 /*
  * Calls cleanup functions.
@@ -158,6 +161,7 @@ class config_setting_base {
    * real_new_value can be the old value if the new value doesn't make sense
    */
   virtual void lua_setter(lua::state &l, bool init) = 0;
+  virtual bool valid(lua::state &l, int index) = 0;
 
   /*
    * Called on exit/restart.
@@ -195,6 +199,7 @@ class config_setting_base {
   bool is_set(lua::state &l);
 
   friend void conky::set_config_settings(lua::state &l);
+  friend void conky::validate_config_settings(lua::state &l);
   friend void conky::cleanup_config_settings(lua::state &l);
 };
 }  // namespace priv
@@ -234,10 +239,14 @@ T config_setting_template<T>::get(lua::state &l) {
   l.checkstack(2);
 
   l.getglobal("conky");
-  l.getfield(-1, "config");
+  l.rawgetfield(-1, "config");
   l.replace(-2);
 
-  l.getfield(-1, name.c_str());
+  if (l.type(-1) == lua::TTABLE) {
+    l.rawgetfield(-1, name.c_str());
+  } else {
+    l.getfield(-1, name.c_str());
+  }
   l.replace(-2);
 
   return getter(l);
@@ -279,9 +288,24 @@ class simple_config_setting : public config_setting_template<T> {
 
   virtual std::pair<typename Traits::Type, bool> do_convert(lua::state &l,
                                                             int index);
-  virtual void lua_setter(lua::state &l, bool init);
+  void lua_setter(lua::state &l, bool init) override;
+  virtual bool valid(lua::state &l, int index) override {
+    if (!do_convert(l, index).second) { return false; }
+    if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
+      if (l.isnil(index)) { return true; }
+      if (!l.is_integer_value(index)) { return false; }
+      using bounds = std::conditional_t<std::numeric_limits<T>::is_signed,
+                                        long long, unsigned long long>;
+      const auto value = l.tointeger(index);
+      return !std::cmp_less(
+                 value, static_cast<bounds>(std::numeric_limits<T>::min())) &&
+             !std::cmp_greater(
+                 value, static_cast<bounds>(std::numeric_limits<T>::max()));
+    }
+    return true;
+  }
 
-  virtual T getter(lua::state &l) {
+  T getter(lua::state &l) override {
     lua::stack_sentry s(l, -1);
     auto ret = do_convert(l, -1);
     l.pop();
@@ -363,8 +387,8 @@ class range_config_setting : public simple_config_setting<T, Traits> {
   range_config_setting(range_config_setting &&) = default;
 
  protected:
-  virtual std::pair<typename Traits::Type, bool> do_convert(lua::state &l,
-                                                            int index) {
+  std::pair<typename Traits::Type, bool> do_convert(lua::state &l,
+                                                    int index) override {
     auto ret = Base::do_convert(l, index);
     if (ret.second && !between(ret.first, min, max)) {
       LOG_ERROR("value {} is out of range for setting '{}' (expected {}-{})",

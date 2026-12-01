@@ -30,6 +30,7 @@ extern "C" {
 #include <lualib.h>
 }
 
+#include <mutex>
 #include <optional>
 
 #include <config.h>
@@ -47,6 +48,7 @@ void llua_inotify_query(int wd, int mask);
 #endif /* HAVE_SYS_INOTIFY_H */
 
 void llua_init();
+std::unique_lock<std::recursive_mutex> llua_lock_runtime();
 void llua_startup_hook(void);
 void llua_shutdown_hook(void);
 

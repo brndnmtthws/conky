@@ -76,6 +76,10 @@ static void llua_load(const char *script);
 lua_State *lua_L = nullptr;
 static std::recursive_mutex lua_call_mutex;
 
+std::unique_lock<std::recursive_mutex> llua_lock_runtime() {
+  return std::unique_lock(lua_call_mutex);
+}
+
 namespace {
 class lua_load_setting : public conky::simple_config_setting<std::string> {
   using Base = conky::simple_config_setting<std::string>;
@@ -478,6 +482,7 @@ static char *llua_getstring(const char *args) {
  * contents if it returned one, nullopt otherwise */
 std::optional<conky::http_response> llua_http_response_hook() {
   std::lock_guard<std::recursive_mutex> lock(lua_call_mutex);
+  if (!state || !lua_L) { return std::nullopt; }
   if (lua_http_response_hook.get(*state).empty()) { return std::nullopt; }
 
   std::string func =

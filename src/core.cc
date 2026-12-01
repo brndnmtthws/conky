@@ -242,33 +242,58 @@ static const char *scan_memory_metric(struct text_object *obj, const char *&arg,
   return "mem";
 }
 
-/* construct_text_object() creates a new text_object */
-struct text_object *construct_text_object(char *s, const char *arg, long line,
-                                          void **ifblock_opaque,
-                                          void *free_at_crash) {
-  // struct text_object *obj = new_text_object();
-  struct text_object *obj = new_text_object_internal();
+namespace {
+struct text_validation {
+  lua::state &config;
+  unsigned int depth;
+  std::vector<bool> if_has_else;
+};
+
+int scan_text(text_object *root, lua::state &config, const char *source,
+              text_validation *validation);
+
+void validate_nested_text(const text_validation &parent, const char *source) {
+  if (parent.depth == 64) { USER_ERR("text variables are nested too deeply"); }
+  text_validation nested{parent.config, parent.depth + 1, {}};
+  scan_text(nullptr, nested.config, source, &nested);
+}
+
+// The validation pass enters this same dispatch. It checks the declaration
+// of each object, then returns before any object or callback is constructed.
+text_object *dispatch_text_object(char *s, const char *arg, long line,
+                                  void **ifblock_opaque, void *free_at_crash,
+                                  text_validation *validation) {
+  auto *obj = validation ? nullptr : new_text_object_internal();
   std::unique_ptr<text_object, decltype(&free)> obj_guard(obj, free);
+  if (obj) { obj->line = line; }
 
-  obj->line = line;
-
-/* helper defines for internal use only */
-#define __OBJ_HEAD(a, n) \
-  if (!strcmp(s, #a)) {  \
-    obj->cb_handle = create_cb_handle(n);
-#define __OBJ_IF obj_be_ifblock_if(ifblock_opaque, obj)
+#define __OBJ_HEAD(a) if (!strcmp(s, #a)) {
+#define __OBJ_BUILD(n)                \
+  if (validation) { return nullptr; } \
+  obj->cb_handle = create_cb_handle(n);
+#define __OBJ_IF                              \
+  if (validation) {                           \
+    validation->if_has_else.push_back(false); \
+  } else {                                    \
+    obj_be_ifblock_if(ifblock_opaque, obj);   \
+  }
 #define __OBJ_ARG(...) \
   if (!arg) { COMMAND_ARG_ERR(s, __VA_ARGS__); }
+#define __OBJ_TEXT_ARG \
+  if (validation) { validate_nested_text(*validation, arg); }
 
-/* defines to be used below */
-#define OBJ(a, n) __OBJ_HEAD(a, n) {
-#define OBJ_ARG(a, n, ...) __OBJ_HEAD(a, n) __OBJ_ARG(__VA_ARGS__) {
-#define OBJ_IF(a, n)         \
-  __OBJ_HEAD(a, n) __OBJ_IF; \
-  {
-#define OBJ_IF_ARG(a, n, ...)                       \
-  __OBJ_HEAD(a, n) __OBJ_ARG(__VA_ARGS__) __OBJ_IF; \
-  {
+#define OBJ(a, n) __OBJ_HEAD(a) __OBJ_BUILD(n) {
+#define OBJ_ARG(a, n, ...) __OBJ_HEAD(a) __OBJ_ARG(__VA_ARGS__) __OBJ_BUILD(n) {
+#define OBJ_TEXT_ARG(a, n, ...) \
+  __OBJ_HEAD(a) __OBJ_ARG(__VA_ARGS__) __OBJ_TEXT_ARG __OBJ_BUILD(n) {
+#define OBJ_IF(a, n) __OBJ_HEAD(a) __OBJ_IF __OBJ_BUILD(n) {
+#define OBJ_IF_ARG(a, n, ...) \
+  __OBJ_HEAD(a) __OBJ_ARG(__VA_ARGS__) __OBJ_IF __OBJ_BUILD(n) {
+#define OBJ_IF_TEXT_ARG(a, n, ...) \
+  __OBJ_HEAD(a) __OBJ_ARG(__VA_ARGS__) __OBJ_TEXT_ARG __OBJ_IF __OBJ_BUILD(n) {
+#define OBJ_SYNTAX(a, n, ...)                    \
+  __OBJ_HEAD(a) if (validation) { __VA_ARGS__; } \
+  __OBJ_BUILD(n) {
 #define END \
   }         \
   }         \
@@ -276,6 +301,10 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
 
 #ifdef BUILD_GUI
   if (s[0] == '#') {
+    if (validation) {
+      parse_color(s);
+      return nullptr;
+    }
     obj->data.l = parse_color(s).to_argb32();
     obj->callbacks.print = &new_fg;
   } else
@@ -579,10 +608,13 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
   END OBJ(diskiograph_write, &update_diskio) parse_diskiograph_arg(obj, arg);
   obj->callbacks.graphval = &diskiographval_write;
 #endif /* BUILD_GUI */
-  END OBJ(color,
-          nullptr) if (conky::output_enabled({conky::output_t::X11,
-                                              conky::output_t::WAYLAND,
-                                              conky::output_t::NCURSES})) {
+  END OBJ_SYNTAX(
+      color, nullptr,
+      if (arg) {
+        parse_color(arg);
+      }) if (conky::output_enabled({conky::output_t::X11,
+                                    conky::output_t::WAYLAND,
+                                    conky::output_t::NCURSES})) {
     Colour c = arg != nullptr ? parse_color(arg) : default_color.get(*state);
     obj->data.l = c.to_argb32();
     set_current_text_color(c);
@@ -676,9 +708,17 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
       parse_net_stat_graph_arg(obj, arg, free_at_crash);
   obj->callbacks.graphval = &downspeedgraphval;
 #endif /* BUILD_GUI */
-  END OBJ(else, nullptr) obj_be_ifblock_else(ifblock_opaque, obj);
+  END OBJ_SYNTAX(
+      else, nullptr, auto &blocks = validation->if_has_else;
+      if (blocks.empty() || blocks.back()) {
+        COMMAND_ARG_ERR(s, "$else has no matching $if");
+      } blocks.back() = true) obj_be_ifblock_else(ifblock_opaque, obj);
   obj->callbacks.iftest = &gen_false_iftest;
-  END OBJ(endif, nullptr) obj_be_ifblock_endif(ifblock_opaque, obj);
+  END OBJ_SYNTAX(
+      endif, nullptr, auto &blocks = validation->if_has_else;
+      if (blocks.empty()) {
+        COMMAND_ARG_ERR(s, "$endif has no matching $if");
+      } blocks.pop_back()) obj_be_ifblock_endif(ifblock_opaque, obj);
   obj->callbacks.print = &gen_print_nothing;
   END OBJ(eval, nullptr) obj->data.s = STRNDUP_ARG;
   obj->callbacks.print = &print_evaluate;
@@ -692,7 +732,7 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
   END OBJ_ARG(mysql, 0, "mysql needs a query") obj->data.s = strdup(arg);
   obj->callbacks.print = &print_mysql;
 #endif /* BUILD_MYSQL */
-  END OBJ_ARG(no_update, nullptr, "no_update needs arguments")
+  END OBJ_TEXT_ARG(no_update, nullptr, "no_update needs arguments")
       scan_no_update(obj, arg);
   obj->callbacks.print = &print_no_update;
   obj->callbacks.free = &free_no_update;
@@ -894,6 +934,18 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
       /* XXX: maybe fiddle them apart later, as print_top() does
        * nothing else than just that, using an ugly switch(). */
       if (strncmp(s, "top", 3) == EQUAL) {
+    if (validation) {
+      if (strcmp(s, "top") != 0 && strcmp(s, "top_mem") != 0 &&
+          strcmp(s, "top_time") != 0
+#ifdef BUILD_IOSTATS
+          && strcmp(s, "top_io") != 0
+#endif
+      ) {
+        COMMAND_ARG_ERR(s, "unknown text variable '{}'", s);
+      }
+      if (!arg) { COMMAND_ARG_ERR(s, "{} needs arguments", s); }
+      return nullptr;
+    }
     if (parse_top_args(s, arg, obj) != 0) {
       obj->cb_handle = create_cb_handle(update_top);
     } else {
@@ -929,11 +981,11 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
   obj->callbacks.free = &gen_free_opaque;
   END OBJ(loadavg, &update_load_average) scan_loadavg_arg(obj, arg);
   obj->callbacks.print = &print_loadavg;
-  END OBJ_IF_ARG(if_empty, nullptr, "if_empty needs an argument") obj->sub =
-      static_cast<text_object *>(malloc(sizeof(struct text_object)));
+  END OBJ_IF_TEXT_ARG(if_empty, nullptr, "if_empty needs an argument")
+      obj->sub = static_cast<text_object *>(malloc(sizeof(struct text_object)));
   extract_variable_text_internal(obj->sub, arg);
   obj->callbacks.iftest = &if_empty_iftest;
-  END OBJ_IF_ARG(if_match, nullptr, "if_match needs arguments") obj->sub =
+  END OBJ_IF_TEXT_ARG(if_match, nullptr, "if_match needs arguments") obj->sub =
       static_cast<text_object *>(malloc(sizeof(struct text_object)));
   extract_variable_text_internal(obj->sub, arg);
   obj->callbacks.iftest = &check_if_match;
@@ -1111,7 +1163,7 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
   END OBJ(desktop_number, nullptr) obj->callbacks.print = &print_desktop_number;
   END OBJ(desktop_name, nullptr) obj->callbacks.print = &print_desktop_name;
 #endif /* BUILD_GUI */
-  END OBJ_ARG(format_time, nullptr, "format_time needs a pid as argument")
+  END OBJ_TEXT_ARG(format_time, nullptr, "format_time needs a pid as argument")
       obj->sub = static_cast<text_object *>(malloc(sizeof(struct text_object)));
   extract_variable_text_internal(obj->sub, arg);
   obj->callbacks.print = &print_format_time;
@@ -1720,11 +1772,11 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
       &print_entropy_poolsize;
   END OBJ(entropy_bar, &update_entropy) scan_bar(obj, arg, 1);
   obj->callbacks.barval = &entropy_barval;
-  END OBJ_ARG(blink, nullptr, "blink needs a argument") obj->sub =
+  END OBJ_TEXT_ARG(blink, nullptr, "blink needs an argument") obj->sub =
       static_cast<text_object *>(malloc(sizeof(struct text_object)));
   extract_variable_text_internal(obj->sub, arg);
   obj->callbacks.print = &print_blink;
-  END OBJ_ARG(to_bytes, nullptr, "to_bytes needs a argument") obj->sub =
+  END OBJ_TEXT_ARG(to_bytes, nullptr, "to_bytes needs an argument") obj->sub =
       static_cast<text_object *>(malloc(sizeof(struct text_object)));
   extract_variable_text_internal(obj->sub, arg);
   obj->callbacks.print = &print_to_bytes;
@@ -1921,6 +1973,7 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
   init_intel_backlight(obj);
 #endif /* BUILD_INTEL_BACKLIGHT */
   END {
+    if (validation) { COMMAND_ARG_ERR(s, "unknown text variable '{}'", s); }
     auto *buf = static_cast<char *>(malloc(text_buffer_size.get(*state)));
 
     LOG_WARNING("unknown variable '${}'", s);
@@ -1932,6 +1985,11 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
 #undef OBJ_IF
 #undef OBJ_ARG
 #undef OBJ_IF_ARG
+#undef OBJ_TEXT_ARG
+#undef OBJ_IF_TEXT_ARG
+#undef OBJ_SYNTAX
+#undef __OBJ_TEXT_ARG
+#undef __OBJ_BUILD
 #undef __OBJ_HEAD
 #undef __OBJ_IF
 #undef __OBJ_ARG
@@ -1939,6 +1997,14 @@ struct text_object *construct_text_object(char *s, const char *arg, long line,
 
   obj_guard.release();
   return obj;
+}
+}  // namespace
+
+struct text_object *construct_text_object(char *s, const char *arg, long line,
+                                          void **ifblock_opaque,
+                                          void *free_at_crash) {
+  return dispatch_text_object(s, arg, line, ifblock_opaque, free_at_crash,
+                              nullptr);
 }
 
 /*
@@ -1972,25 +2038,27 @@ size_t remove_comments(char *string) {
   return folded;
 }
 
-int extract_variable_text_internal(struct text_object *retval,
-                                   const char *const_p) {
+namespace {
+int scan_text(text_object *retval, lua::state &config, const char *const_p,
+              text_validation *validation) {
   auto _scope = LOG_SCOPE("parse_variables");
-  struct text_object *obj;
   char *p, *s, *orig_p;
   long line;
+  auto append_plain = [retval](const char *text) {
+    if (retval) {
+      if (auto *obj = create_plain_text(text)) { append_object(retval, obj); }
+    }
+  };
   void *ifblock_opaque = nullptr;
-  char *tmp_p;
-  char *arg = nullptr;
-  size_t len = 0;
-
-  p = strndup(const_p, max_user_text.get(*state) - 1);
-  while (text_contains_templates(p) != 0) {
-    char *tmp;
-    tmp = find_and_replace_templates(p);
-    free(p);
-    p = tmp;
+  auto buffer_limit = text_buffer_size.get(config) - 1;
+  std::string token;
+  std::unique_ptr<char, decltype(&free)> input(
+      strndup(const_p, max_user_text.get(config) - 1), free);
+  for (int pass = 0; text_contains_templates(input.get()); ++pass) {
+    if (pass == 64) { USER_ERR("template expansion is nested too deeply"); }
+    input.reset(find_and_replace_templates(input.get(), config, validation));
   }
-  s = orig_p = p;
+  s = orig_p = p = input.get();
 
   if (static_cast<int>(strcmp(p, const_p) != 0) != 0) {
     LOG_TRACE("replaced all templates in text: input is\n'{}'\noutput is\n'{}'",
@@ -1999,7 +2067,7 @@ int extract_variable_text_internal(struct text_object *retval,
     LOG_TRACE("no templates to replace");
   }
 
-  memset(retval, 0, sizeof(struct text_object));
+  if (retval) { memset(retval, 0, sizeof(struct text_object)); }
 
   line = global_text_lines;
 
@@ -2007,18 +2075,15 @@ int extract_variable_text_internal(struct text_object *retval,
     if (*p == '\n') { line++; }
     if (*p == '$') {
       *p = '\0';
-      obj = create_plain_text(s);
-      if (obj != nullptr) { append_object(retval, obj); }
+      append_plain(s);
       *p = '$';
       p++;
       s = p;
 
+      const bool braced = *p == '{';
       if (*p != '$') {
-        auto *buf = static_cast<char *>(malloc(text_buffer_size.get(*state)));
-        const char *var;
-
         /* variable is either $foo or ${foo} */
-        if (*p == '{') {
+        if (braced) {
           unsigned int brl = 1, brr = 0;
 
           p++;
@@ -2028,7 +2093,11 @@ int extract_variable_text_internal(struct text_object *retval,
             if (*p == '}') { brr++; }
             p++;
           }
-          p--;
+          if (brl == brr) {
+            --p;
+          } else if (validation) {
+            USER_ERR("unclosed text variable on line {}", line + 1);
+          }
         } else {
           s = p;
           if (*p == '#') { p++; }
@@ -2038,46 +2107,47 @@ int extract_variable_text_internal(struct text_object *retval,
           }
         }
 
-        /* copy variable to buffer */
-        len = (p - s > static_cast<int>(text_buffer_size.get(*state)) - 1)
-                  ? static_cast<int>(text_buffer_size.get(*state)) - 1
-                  : (p - s);
-        strncpy(buf, s, len);
-        buf[len] = '\0';
+        token.assign(s, std::min<size_t>(p - s, buffer_limit));
+        char *buf = token.data();
 
-        if (*p == '}') { p++; }
+        if (braced && *p == '}') { p++; }
         s = p;
 
-        /* search for variable in environment */
-
-        var = getenv(buf);
-        if (var != nullptr) {
-          obj = create_plain_text(var);
-          if (obj != nullptr) { append_object(retval, obj); }
-          free(buf);
+        if (const char *var = getenv(buf)) {
+          append_plain(var);
+          continue;
+        }
+        if (token.empty()) {
+          if (braced && validation) {
+            USER_ERR("empty text variable on line {}", line + 1);
+          }
+          append_plain("$");
           continue;
         }
 
         /* if variable wasn't found in environment, use some special */
 
-        arg = nullptr;
+        const char *arg = nullptr;
 
         /* split arg */
-        if (strchr(buf, ' ') != nullptr) {
-          arg = strchr(buf, ' ');
-          *arg = '\0';
-          arg++;
-          while (isspace(static_cast<unsigned char>(*arg)) != 0) { arg++; }
-          if (*arg == 0) { arg = nullptr; }
+        if (char *separator = strchr(buf, ' ')) {
+          *separator++ = '\0';
+          while (isspace(static_cast<unsigned char>(*separator))) {
+            ++separator;
+          }
+          if (*separator) { arg = separator; }
         }
 
         /* lowercase variable name */
-        tmp_p = buf;
-        while (*tmp_p != 0) {
-          *tmp_p = tolower(static_cast<unsigned char>(*tmp_p));
-          tmp_p++;
+        for (char *name = buf; *name; ++name) {
+          *name = tolower(static_cast<unsigned char>(*name));
         }
 
+        if (validation) {
+          dispatch_text_object(buf, arg, line, nullptr, nullptr, validation);
+          continue;
+        }
+        text_object *obj;
         try {
           obj = construct_text_object(buf, arg, line, &ifblock_opaque, orig_p);
         } catch (std::exception &e) {
@@ -2097,12 +2167,10 @@ int extract_variable_text_internal(struct text_object *retval,
           free(fallback);
         }
         if (obj != nullptr) { append_object(retval, obj); }
-        free(buf);
         continue;
       }
-      obj = create_plain_text("$");
       s = p + 1;
-      if (obj != nullptr) { append_object(retval, obj); }
+      append_plain("$");
 
     } else if (*p == '\\' && *(p + 1) == '#') {
       strfold(p, 1);
@@ -2115,15 +2183,25 @@ int extract_variable_text_internal(struct text_object *retval,
     }
     p++;
   }
-  obj = create_plain_text(s);
-  if (obj != nullptr) { append_object(retval, obj); }
+  append_plain(s);
 
+  if (validation && !validation->if_has_else.empty()) {
+    USER_ERR("one or more $endifs are missing");
+  }
   if (ifblock_stack_empty(&ifblock_opaque) == 0) {
     LOG_WARNING("one or more $endif's are missing");
   }
-
-  free(orig_p);
   return 0;
+}
+}  // namespace
+
+int extract_variable_text_internal(text_object *root, const char *text) {
+  return scan_text(root, *state, text, nullptr);
+}
+
+void validate_config_text(lua::state &config, const char *text) {
+  text_validation validation{config, 0, {}};
+  scan_text(nullptr, config, text, &validation);
 }
 
 void extract_object_args_to_sub(struct text_object *obj, const char *args) {

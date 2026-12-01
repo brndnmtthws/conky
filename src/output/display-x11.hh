@@ -91,6 +91,10 @@ class display_output_x11 : public display_output_base {
 #endif /* BUILD_LUA_CAIRO_XLIB */
 };
 
+bool x11_prepare_reload(lua::state &config);
+void x11_cancel_reload();
+bool x11_reuse_drawable();
+
 }  // namespace conky
 
 #endif /* DISPLAY_X11_HH */

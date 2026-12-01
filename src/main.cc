@@ -261,6 +261,9 @@ static void print_help(const char *prog_name) {
          "   -L, --concise             decrease logging output, e.g. -LL for "
          "only errors\n"
          "   -c, --config=FILE         config file to load\n"
+         "       --check-config        evaluate trusted Lua and validate "
+         "configuration\n"
+         "       --check-config=syntax check Lua syntax without executing it\n"
 #ifdef BUILD_BUILTIN_CONFIG
          "   -C, --print-config        print the builtin default config to "
          "stdout\n"
@@ -333,6 +336,8 @@ int main(int argc, char **argv) {
   g_sigusr2_pending = 0;
 
   bool unique_process = false;
+  bool check_requested = false;
+  bool syntax_only = false;
 
 #ifdef BUILD_CURL
   struct curl_global_initializer {
@@ -374,6 +379,15 @@ int main(int argc, char **argv) {
       case 'c':
         current_config = optarg;
         break;
+      case check_config_option:
+        check_requested = true;
+        syntax_only = optarg != nullptr;
+        if (syntax_only && std::string_view(optarg) != "syntax") {
+          LOG_ERROR("unknown --check-config mode '{}'; expected 'syntax'",
+                    optarg);
+          return EXIT_FAILURE;
+        }
+        break;
       case 'q':
         conky::log::set_quiet();
         if (freopen("/dev/null", "w", stderr) == nullptr) {
@@ -408,6 +422,16 @@ int main(int argc, char **argv) {
           LOG_ERROR("unknown option: '{}'; try --help", argv[optind - 1]);
         }
         return EXIT_FAILURE;
+    }
+  }
+
+  if (check_requested) {
+    try {
+      check_config(argc, argv, syntax_only);
+      return EXIT_SUCCESS;
+    } catch (const std::exception &error) {
+      std::cerr << PACKAGE_NAME ": " << error.what() << '\n';
+      return EXIT_FAILURE;
     }
   }
 

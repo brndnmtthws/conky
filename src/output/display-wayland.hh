@@ -83,6 +83,9 @@ class display_output_wayland : public display_output_base {
   // Wayland-specific
 };
 
+bool wayland_prepare_reload(lua::state &config);
+void wayland_cancel_reload();
+
 }  // namespace conky
 
 #endif /* DISPLAY_WAYLAND_HH */

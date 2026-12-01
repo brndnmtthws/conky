@@ -31,6 +31,9 @@
 #include "display-http.hh"
 #include "output-setting.hh"
 
+#include <algorithm>
+
+#include <atomic>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -58,7 +61,12 @@ conky::display_output_http http_output;
 std::mutex builder_mutex;
 std::string presented;
 static std::string webpage;
-struct MHD_Daemon *httpd;
+static MHD_Daemon *httpd;
+static MHD_Daemon *pending_httpd;
+static unsigned short active_port;
+static bool retain_listener;
+// A candidate daemon reserves its port before it may serve the active widget.
+static std::atomic<MHD_Daemon *> serving_httpd{nullptr};
 static conky::simple_config_setting<bool> http_refresh("http_refresh", false,
                                                        true);
 static conky::simple_config_setting<unsigned short> http_port("http_port",
@@ -68,6 +76,9 @@ MHD_Result sendanswer(void *cls, struct MHD_Connection *connection,
                       const char *url, const char *method, const char *version,
                       const char *upload_data, size_t *upload_data_size,
                       void **con_cls) {
+  const auto *daemon =
+      MHD_get_connection_info(connection, MHD_CONNECTION_INFO_DAEMON);
+  if (!daemon || daemon->daemon != serving_httpd.load()) { return MHD_NO; }
   std::optional<conky::http_response> hook_response = llua_http_response_hook();
 
   struct MHD_Response *response;
@@ -165,22 +176,51 @@ display_output_http::display_output_http()
   httpd = NULL;
 }
 
-bool display_output_http::initialize() {
-  /* warn about old default port */
-  if (http_port.get(*state) == 10080) {
+static MHD_Daemon *start_listener(unsigned short port) {
+  if (port == 10080) {
     LOG_WARNING(
         "port {} is blocked by browsers like Firefox and Chromium, "
         "you may want to change http_port",
-        http_port.get(*state));
+        port);
   }
-  httpd = MHD_start_daemon(MHD_USE_SELECT_INTERNALLY, http_port.get(*state),
-                           nullptr, NULL, &sendanswer, nullptr, MHD_OPTION_END);
+  auto *daemon =
+      MHD_start_daemon(MHD_USE_SELECT_INTERNALLY, port, nullptr, nullptr,
+                       &sendanswer, nullptr, MHD_OPTION_END);
+  if (!daemon) { LOG_ERROR("cannot listen on HTTP port {}", port); }
+  return daemon;
+}
 
-  return true;
+bool http_prepare_reload(lua::state &config) {
+  auto port = http_port.get(config);
+  const bool already_http = std::ranges::any_of(
+      active_display_outputs,
+      [](const auto *output) { return output->type == output_t::HTTP; });
+  retain_listener = already_http && httpd != nullptr && port == active_port;
+  if (retain_listener) { return true; }
+  pending_httpd = start_listener(port);
+  return pending_httpd != nullptr;
+}
+
+void http_cancel_reload() {
+  if (pending_httpd) { MHD_stop_daemon(std::exchange(pending_httpd, nullptr)); }
+  retain_listener = false;
+}
+
+bool http_retain_during_reload() { return retain_listener; }
+
+bool display_output_http::initialize() {
+  if (!retain_listener) {
+    active_port = http_port.get(*state);
+    httpd = pending_httpd ? std::exchange(pending_httpd, nullptr)
+                          : start_listener(active_port);
+    serving_httpd.store(httpd);
+  }
+  return httpd != nullptr;
 }
 
 bool display_output_http::shutdown() {
   if (httpd != nullptr) {
+    serving_httpd.store(nullptr);
     MHD_stop_daemon(httpd);
     httpd = nullptr;
   }

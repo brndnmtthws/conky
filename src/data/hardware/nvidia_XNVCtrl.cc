@@ -381,8 +381,8 @@ class nvidia_display_setting
   typedef conky::simple_config_setting<std::string> Base;
 
  protected:
-  virtual void lua_setter(lua::state &l, bool init);
-  virtual void cleanup(lua::state &l);
+  void lua_setter(lua::state &l, bool init) override;
+  void cleanup(lua::state &l) override;
 
   std::string nvdisplay;
 

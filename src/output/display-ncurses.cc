@@ -27,6 +27,7 @@
 #include <config.h>
 
 #include <ncurses.h>
+#include <utility>
 
 #include "../conky.h"
 #include "../content/colours.hh"
@@ -39,6 +40,8 @@ WINDOW* ncurses_window;
 namespace conky {
 namespace {
 conky::display_output_ncurses ncurses_output;
+SCREEN* active_terminal = nullptr;
+SCREEN* pending_terminal = nullptr;
 }  // namespace
 
 // namespace priv {
@@ -85,8 +88,27 @@ Colour from_ncurses(int nccolor) {
 display_output_ncurses::display_output_ncurses()
     : display_output_console("ncurses", output_t::NCURSES) {}
 
+bool ncurses_prepare_reload() {
+  if (active_terminal) { return true; }
+  pending_terminal = newterm(nullptr, stdout, stdin);
+  return pending_terminal != nullptr;
+}
+
+void ncurses_cancel_reload() {
+  if (pending_terminal) {
+    endwin();
+    delscreen(std::exchange(pending_terminal, nullptr));
+  }
+}
+
 bool display_output_ncurses::initialize() {
-  ncurses_window = initscr();
+  if (!active_terminal) {
+    active_terminal = pending_terminal
+                          ? std::exchange(pending_terminal, nullptr)
+                          : newterm(nullptr, stdout, stdin);
+  }
+  if (!active_terminal) { return false; }
+  ncurses_window = stdscr;
   start_color();
 
   for (int i = 0; i < COLORS_CUSTOM; i++) {
@@ -102,6 +124,7 @@ bool display_output_ncurses::initialize() {
 bool display_output_ncurses::shutdown() {
   if (ncurses_window != nullptr) {
     endwin();
+    delscreen(std::exchange(active_terminal, nullptr));
     ncurses_window = nullptr;
   }
   return false;

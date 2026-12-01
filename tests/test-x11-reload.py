@@ -76,17 +76,22 @@ class X11Reload(unittest.TestCase):
         self.assertEqual(result["errors"], 0)
         return result
 
-    def write_config(self, **changes):
+    def write_config(self, *, raw_text=None, **changes):
         self.options.update(changes)
         entries = []
         for key, value in self.options.items():
             literal = str(value).lower() if isinstance(value, bool) else repr(value)
             entries.append(f"{key}={literal}")
+        text = f"{MARKER}\nVisible text 123456789" if raw_text is None else raw_text
         self.config.write_text(
             "conky.config={" + ",".join(entries) + "};\n"
-            + f"conky.text=[[{MARKER}\nVisible text 123456789]]\n",
+            + f"conky.text=[[{text}]]\n",
             encoding="utf-8",
         )
+
+    def write_source(self, source):
+        self.config.write_text(source, encoding="utf-8")
+
 
     def start(self, **changes):
         self.write_config(**changes)
@@ -156,6 +161,49 @@ class X11Reload(unittest.TestCase):
             time.sleep(0.025)
         self.fail("reload did not finish\n" + self.log_path.read_text())
 
+    def reject_reload(self, preserved_id, *, source=None, send_signal=True,
+                      **changes):
+        old_count = self.log_path.read_text().count("initialized display output")
+        old_rejections = self.log_path.read_text().count("reload rejected")
+        if source is None:
+            self.write_config(**changes)
+        else:
+            self.write_source(source)
+        if send_signal:
+            self.process.send_signal(signal.SIGUSR1)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            self.assertIsNone(self.process.poll(), self.log_path.read_text())
+            sample = self.probe()
+            self.assertEqual(sample["root"], self.root)
+            self.assertEqual([w["id"] for w in sample["windows"]], [preserved_id])
+            self.assertTrue(sample["windows"][0]["text"], "blank retained window")
+            log = self.log_path.read_text()
+            if log.count("reload rejected") > old_rejections:
+                self.assertEqual(
+                    log.count("initialized display output"), old_count,
+                    "rejected config initialized a display output",
+                )
+                return
+            time.sleep(0.025)
+        self.fail("reload was not rejected\n" + self.log_path.read_text())
+
+    def save_reload(self, preserved_id, **changes):
+        old_count = self.log_path.read_text().count("initialized display output")
+        self.write_config(**changes)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            self.assertIsNone(self.process.poll(), self.log_path.read_text())
+            sample = self.probe()
+            self.assertEqual(sample["root"], self.root)
+            self.assertEqual([w["id"] for w in sample["windows"]], [preserved_id])
+            self.assertTrue(sample["windows"][0]["text"], "blank retained window")
+            if self.log_path.read_text().count("initialized display output") > old_count:
+                return self.wait_for(self.is_rendered)
+            time.sleep(0.025)
+        self.fail("inotify reload did not finish\n" + self.log_path.read_text())
+
+
     def test_ordinary_reload_keeps_visible_xid(self):
         window = self.start()["windows"][0]["id"]
         for _ in range(5):
@@ -216,6 +264,58 @@ class X11Reload(unittest.TestCase):
         for _ in range(2):
             self.reload(output_backend="console")
             self.reload(output_backend="x11")
+
+    def test_invalid_typed_setting_keeps_widget_then_valid_reload(self):
+        window = self.start()["windows"][0]["id"]
+        self.reject_reload(window, update_interval="not-a-number")
+        sample = self.reload(preserved_id=window, update_interval=0.05)
+        self.assertEqual(sample["windows"][0]["id"], window)
+
+    def test_invalid_text_keeps_widget_then_valid_reload(self):
+        window = self.start()["windows"][0]["id"]
+        self.reject_reload(window, raw_text="${no_such_conky_object}")
+        sample = self.reload(preserved_id=window)
+        self.assertEqual(sample["windows"][0]["id"], window)
+
+    def test_invalid_syntax_keeps_widget_then_valid_reload(self):
+        window = self.start()["windows"][0]["id"]
+        self.reject_reload(
+            window,
+            source="conky.config={output_backend='x11'}; conky.text=[[unterminated\n",
+        )
+        sample = self.reload(preserved_id=window)
+        self.assertEqual(sample["windows"][0]["id"], window)
+
+    def test_invalid_template_keeps_widget_then_valid_edit(self):
+        window = self.start()["windows"][0]
+        bad = {"raw_text": "${template0 supplied}", "template0": r"before \0"}
+        self.reject_reload(window["id"], **bad)
+        self.assertIn(r"invalid template argument \0", self.log_path.read_text())
+        self.reject_reload(window["id"], **bad)
+        self.reload(
+            preserved_id=window["id"], raw_text="${template0 supplied}",
+            template0=r"after \1", minimum_width=420,
+        )
+        self.wait_for(lambda sample: sample["windows"][0]["width"] > window["width"])
+
+    def test_unreachable_display_keeps_widget_then_valid_reload(self):
+        window = self.start()["windows"][0]["id"]
+        self.reject_reload(window, display="conky-test-invalid-display")
+        self.assertIn("cannot prepare X11 display", self.log_path.read_text())
+        del self.options["display"]
+        sample = self.reload(preserved_id=window)
+        self.assertEqual(sample["windows"][0]["id"], window)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"),
+                          "inotify requires a Linux build")
+    def test_inotify_rejects_invalid_save_then_applies_valid_save(self):
+        window = self.start(disable_auto_reload=False)["windows"][0]
+        self.reject_reload(
+            window["id"], send_signal=False, update_interval="not-a-number"
+        )
+        self.save_reload(window["id"], update_interval=0.05, minimum_width=420)
+        self.wait_for(lambda sample: sample["windows"][0]["width"] > window["width"])
+
 
 
 if __name__ == "__main__":

@@ -38,6 +38,10 @@
 
 #include <spdlog/fmt/fmt.h>
 
+namespace lua {
+class state;
+}
+
 namespace conky {
 
 /// List of display output backends that are supported by conky.
@@ -58,6 +62,10 @@ enum class output_t : uint32_t {
 
   OUTPUT_COUNT
 };
+
+using output_selection_plan = std::set<output_t>;
+output_selection_plan parse_output_settings(lua::state &config);
+void validate_output_settings(lua::state &config);
 
 /// Display output backend **selection** function.
 ///

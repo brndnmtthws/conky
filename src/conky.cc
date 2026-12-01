@@ -176,6 +176,7 @@ const char builtin_config_magic[] = "==builtin==";
 #undef SIGNAL_BLOCKING
 
 void clean_up(void);
+static void retire_runtime(const conky::display_reload *replacement);
 
 /* disable inotify auto reload feature if desired */
 static conky::simple_config_setting<bool> disable_auto_reload(
@@ -256,7 +257,9 @@ static void reload_config();
 std::atomic<bool> g_is_reloading{false};
 
 struct reload_guard {
-  reload_guard() { g_is_reloading.store(true, std::memory_order_relaxed); }
+  explicit reload_guard(bool reuse) {
+    g_is_reloading.store(reuse, std::memory_order_relaxed);
+  }
   ~reload_guard() { g_is_reloading.store(false, std::memory_order_relaxed); }
   reload_guard(const reload_guard &) = delete;
   reload_guard &operator=(const reload_guard &) = delete;
@@ -390,10 +393,6 @@ conky::range_config_setting<unsigned int> text_buffer_size(
 
 /* Width for percent_print when use_spacer is enabled (see percent_print). */
 static conky::simple_config_setting<int> pad_percents("pad_percents", 0, false);
-
-static char *global_text = nullptr;
-
-char *get_global_text() { return global_text; }
 
 long global_text_lines;
 
@@ -1785,10 +1784,18 @@ void main_loop() {
   double t;
 #endif /* BUILD_GUI */
 #ifdef HAVE_SYS_INOTIFY_H
-  int inotify_config_wd = -1;
-#define INOTIFY_EVENT_SIZE (sizeof(struct inotify_event))
-#define INOTIFY_BUF_LEN (20 * (INOTIFY_EVENT_SIZE + 16)) + 1
-  char inotify_buff[INOTIFY_BUF_LEN];
+  int config_watch = -1, directory_watch = -1;
+  const auto config_dir = current_config.has_parent_path()
+                              ? current_config.parent_path()
+                              : std::filesystem::path(".");
+  const auto config_name = current_config.filename().string();
+  constexpr uint32_t file_events =
+      IN_CLOSE_WRITE | IN_DELETE_SELF | IN_MOVE_SELF;
+  constexpr uint32_t directory_events = IN_CLOSE_WRITE | IN_MOVED_TO;
+  alignas(inotify_event) char inotify_buffer[4096];
+  const auto remove_watch = [](int &watch) {
+    if (watch >= 0) { inotify_rm_watch(inotify_fd, std::exchange(watch, -1)); }
+  };
 #endif /* HAVE_SYS_INOTIFY_H */
 
 #ifdef SIGNAL_BLOCKING
@@ -1880,51 +1887,51 @@ void main_loop() {
       for (auto output : display_outputs()) output->sigterm_cleanup();
     }
 #ifdef HAVE_SYS_INOTIFY_H
-    if (!disable_auto_reload.get(*state) && inotify_fd != -1 &&
-        inotify_config_wd == -1 && !current_config.empty()) {
-      inotify_config_wd =
-          inotify_add_watch(inotify_fd, current_config.c_str(), IN_MODIFY);
-    }
-    if (!disable_auto_reload.get(*state) && inotify_fd != -1 &&
-        inotify_config_wd != -1 && !current_config.empty()) {
-      int len = 0, idx = 0;
-      fd_set descriptors;
-      struct timeval time_to_wait;
+    if (inotify_fd >= 0) {
+      const bool watching = !disable_auto_reload.get(*state);
+      if (watching) {
+        if (directory_watch < 0) {
+          directory_watch = inotify_add_watch(inotify_fd, config_dir.c_str(),
+                                              directory_events);
+        }
+        if (config_watch < 0) {
+          config_watch = inotify_add_watch(inotify_fd, current_config.c_str(),
+                                           file_events);
+        }
+      } else {
+        remove_watch(config_watch);
+        remove_watch(directory_watch);
+      }
 
-      FD_ZERO(&descriptors);
-      FD_SET(inotify_fd, &descriptors);
-
-      time_to_wait.tv_sec = time_to_wait.tv_usec = 0;
-
-      select(inotify_fd + 1, &descriptors, nullptr, NULL, &time_to_wait);
-      if (FD_ISSET(inotify_fd, &descriptors)) {
-        /* process inotify events */
-        len = read(inotify_fd, inotify_buff, INOTIFY_BUF_LEN - 1);
-        inotify_buff[len] = 0;
-        while (len > 0 && idx < len) {
-          struct inotify_event *ev = (struct inotify_event *)&inotify_buff[idx];
-          if (ev->wd == inotify_config_wd &&
-              (ev->mask & IN_MODIFY || ev->mask & IN_IGNORED)) {
-            /* current_config should be reloaded */
-            LOG_INFO("'{}' modified, reloading", current_config);
-            reload_config();
-            if (ev->mask & IN_IGNORED) {
-              /* for some reason we get IN_IGNORED here
-               * sometimes, so we need to re-add the watch */
-              inotify_config_wd = inotify_add_watch(
-                  inotify_fd, current_config.c_str(), IN_MODIFY);
+      bool config_changed = false;
+      for (ssize_t read_size; (read_size = read(inotify_fd, inotify_buffer,
+                                                sizeof(inotify_buffer))) > 0;) {
+        for (ssize_t offset = 0; offset < read_size;) {
+          const auto &event =
+              *reinterpret_cast<const inotify_event *>(inotify_buffer + offset);
+          offset += sizeof(event) + event.len;
+          if (event.wd == config_watch) {
+            config_changed |= (event.mask & IN_CLOSE_WRITE) != 0;
+            if (event.mask & IN_IGNORED) {
+              config_watch = -1;
+            } else if (event.mask & (IN_MOVE_SELF | IN_DELETE_SELF)) {
+              remove_watch(config_watch);
             }
-            break;
-          } else {
-            llua_inotify_query(ev->wd, ev->mask);
+          } else if (event.wd == directory_watch) {
+            if (event.mask & IN_IGNORED) { directory_watch = -1; }
+            if (event.len && config_name == event.name) {
+              config_changed |= (event.mask & directory_events) != 0;
+              if (event.mask & IN_MOVED_TO) { remove_watch(config_watch); }
+            }
+          } else if (watching) {
+            llua_inotify_query(event.wd, event.mask);
           }
-          idx += INOTIFY_EVENT_SIZE + ev->len;
         }
       }
-    } else if (disable_auto_reload.get(*state) && inotify_fd != -1) {
-      inotify_rm_watch(inotify_fd, inotify_config_wd);
-      close(inotify_fd);
-      inotify_fd = inotify_config_wd = -1;
+      if (!terminate && config_changed) {
+        LOG_INFO("'{}' modified, reloading", current_config);
+        reload_config();
+      }
     }
 #endif /* HAVE_SYS_INOTIFY_H */
 
@@ -1934,12 +1941,24 @@ void main_loop() {
 
 #ifdef HAVE_SYS_INOTIFY_H
   if (inotify_fd != -1) {
-    inotify_rm_watch(inotify_fd, inotify_config_wd);
+    remove_watch(config_watch);
+    remove_watch(directory_watch);
     close(inotify_fd);
-    inotify_fd = inotify_config_wd = -1;
+    inotify_fd = -1;
   }
 #endif /* HAVE_SYS_INOTIFY_H */
 }
+
+struct config_candidate {
+  std::unique_ptr<lua::state> config = std::make_unique<lua::state>();
+  conky::output_selection_plan plan;
+  std::string text;
+};
+
+static config_candidate prepare_config(int argc, char **argv);
+static void set_default_configurations();
+static void activate_runtime(const std::string &text,
+                             const conky::display_reload *replacement);
 
 /* reload the config file */
 static void reload_config() {
@@ -1953,23 +1972,31 @@ static void reload_config() {
         current_config, getpid());
     return;
   }
+  std::optional<config_candidate> candidate;
+  conky::display_reload outputs;
+  try {
+    candidate.emplace(prepare_config(argc_copy, argv_copy));
+    outputs.prepare(candidate->plan, *candidate->config);
+  } catch (const std::exception &error) {
+    LOG_ERROR("reload rejected for '{}': {}; keeping the active configuration",
+              current_config, error.what());
+    return;
+  }
+
+  // Commit: all static checks and backend reservations accepted the candidate.
+  // From here on we are replacing the runtime, not probing its viability.
+  reload_guard reuse(outputs.reuse_x11_drawable());
+  retire_runtime(&outputs);
   {
-    reload_guard rg;
-    clean_up();
-    state = std::make_unique<lua::state>();
-    conky::export_symbols(*state);
-    sleep(1); /* slight pause */
-    initialisation(argc_copy, argv_copy);
+    auto lua_lock = llua_lock_runtime();
+    state = std::move(candidate->config);
+    clear_net_stats();
+    set_default_configurations();
+    llua_init();
+    activate_runtime(candidate->text, &outputs);
   }
-#ifdef BUILD_X11
-  // Cleanup retained the X11 connection until the new configuration was
-  // known. A different backend must not leave that window visible, and a
-  // later switch back to X11 needs fresh drawable/geometry state.
-  if (!conky::output_enabled(conky::output_t::X11)) {
-    destroy_window();
-    deinit_x11();
-  }
-#endif
+  next_update_time = get_time();
+  LOG_INFO("reloaded config file '{}'", current_config);
 }
 
 void free_specials(special_node *&current) {
@@ -1980,11 +2007,27 @@ void free_specials(special_node *&current) {
   }
 }
 
-void clean_up(void) {
-  /* free_update_callbacks(); XXX: some new equivalent of this? */
+void clean_up(void) { retire_runtime(nullptr); }
+
+static void retire_runtime(const conky::display_reload *replacement) {
+  conky::stop_all_callbacks();
+  // A stopped HTTP listener joins its worker. Stop it before locking Lua.
+  for (auto *output : conky::active_display_outputs) {
+    if (output->type == conky::output_t::HTTP &&
+        !(replacement && replacement->retains(output))) {
+      output->shutdown();
+    }
+  }
+  auto lua_lock = llua_lock_runtime();
   free_and_zero(info.cpu_usage);
-  for (auto output : display_outputs()) output->cleanup();
-  conky::shutdown_display_outputs();
+  for (auto *output : conky::active_display_outputs) {
+    if (!(replacement && replacement->retains(output))) {
+      output->cleanup();
+      if (output->type != conky::output_t::HTTP) { output->shutdown(); }
+    }
+  }
+  set_display_output(nullptr);
+  conky::active_display_outputs.clear();
 #ifdef BUILD_GUI
   if (!display_output() || !display_output()->graphical()) {
     fonts.clear();  // in set_default_configurations a font is set but not
@@ -2002,7 +2045,7 @@ void clean_up(void) {
   delete_block_and_zero(tmpstring1);
   delete_block_and_zero(tmpstring2);
   delete_block_and_zero(text_buffer);
-  free_and_zero(global_text);
+  updatereset = 0;
 
 #ifdef BUILD_PORT_MONITORS
   tcp_portmon_clear();
@@ -2028,7 +2071,7 @@ void clean_up(void) {
 }
 
 void handle_terminate() {
-  clean_up();
+  if (state) { clean_up(); }
   std::abort();
 }
 
@@ -2056,11 +2099,13 @@ static void set_default_configurations() {
   info.users.number = 1;
 }
 
-void load_config_file() {
+enum class config_load { startup, candidate, syntax };
+
+static std::string load_config_file(lua::state &l,
+                                    config_load mode = config_load::startup) {
   auto _scope = LOG_SCOPE("load_config", {{"path", current_config.string()}});
   LOG_DEBUG("reading contents from config file '{}'", current_config);
 
-  lua::state &l = *state;
   lua::stack_sentry s(l);
   l.checkstack(2);
 
@@ -2075,6 +2120,7 @@ void load_config_file() {
     }
 #endif
   } catch (lua::syntax_error &e) {
+    if (mode == config_load::syntax) { throw; }
 #ifdef BUILD_OLD_CONFIG
     LOG_WARNING("syntax error ({}) while reading config file '{}'", e.what(),
                 current_config);
@@ -2082,31 +2128,47 @@ void load_config_file() {
     // the strchr thingy skips the first line (#! /usr/bin/lua)
     l.loadstring(strchr(convertconf, '\n'));
     l.pushstring(current_config.c_str());
-    l.call(1, 1);
+    try {
+      l.call(1, 1);
+    } catch (const lua::exception &) { throw conky::error(e.what()); }
 #else
     throw conky::error(
         fmt::format("syntax error ({}) while reading config file", e.what()));
 #endif
   }
+  if (mode == config_load::syntax) { return {}; }
   l.call(0, 0);
 
   l.getglobal("conky");
+  if (l.type(-1) != lua::TTABLE) {
+    USER_ERR("'conky' must be a table in config");
+  }
+  l.rawgetfield(-1, "config");
+  if (l.type(-1) != lua::TTABLE) {
+    USER_ERR("'conky.config' must be a table in config");
+  }
+  l.pop();
   l.getfield(-1, "text");
   l.replace(-2);
   if (l.type(-1) != lua::TSTRING) {
     throw conky::error(_("missing text block in configuration"));
   }
+  if (mode == config_load::candidate) {
+    size_t size = 0;
+    const char *value = l.tocstring(-1, &size);
+    if (std::string_view(value, size).find('\0') != std::string_view::npos) {
+      USER_ERR("'conky.text' must not contain a NUL byte");
+    }
+  }
 
   /* Remove \\-\n. */
   l.gsub(l.tocstring(-1), "\\\n", "");
-  l.replace(-2);
-  global_text = strdup(l.tocstring(-1));
-  l.pop();
+  return l.tostring(-1);
 }
 
 inline void reset_optind() {
 #if defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || \
-    defined(__OpenBSD__) || defined(__DragonFly__)
+    defined(__OpenBSD__) || defined(__DragonFly__) || defined(__APPLE__)
   optind = optreset = 1;
 #else
   optind = 0;
@@ -2172,39 +2234,41 @@ const char *getopt_string =
 #endif
     ;
 
-const struct option longopts[] = {{"help", 0, nullptr, 'h'},
-                                  {"version", 0, nullptr, 'v'},
-                                  {"short-version", 0, nullptr, 'V'},
-                                  {"quiet", 0, nullptr, 'q'},
-                                  {"debug", 0, nullptr, 'D'},
-                                  {"concise", 0, nullptr, 'L'},
-                                  {"config", 1, nullptr, 'c'},
+const struct option longopts[] = {
+    {"help", 0, nullptr, 'h'},
+    {"version", 0, nullptr, 'v'},
+    {"short-version", 0, nullptr, 'V'},
+    {"quiet", 0, nullptr, 'q'},
+    {"debug", 0, nullptr, 'D'},
+    {"concise", 0, nullptr, 'L'},
+    {"config", 1, nullptr, 'c'},
+    {"check-config", optional_argument, nullptr, check_config_option},
 #ifdef BUILD_BUILTIN_CONFIG
-                                  {"print-config", 0, nullptr, 'C'},
+    {"print-config", 0, nullptr, 'C'},
 #endif
-                                  {"daemonize", 0, nullptr, 'd'},
+    {"daemonize", 0, nullptr, 'd'},
 #if defined(BUILD_X11) || defined(BUILD_WAYLAND)
-                                  {"display", 1, nullptr, 'X'},
+    {"display", 1, nullptr, 'X'},
 #endif /* BUILD_X11 || BUILD_WAYLAND */
 #ifdef BUILD_X11
-                                  {"alignment", 1, nullptr, 'a'},
-                                  {"xinerama-head", 1, nullptr, 'm'},
-                                  {"font", 1, nullptr, 'f'},
+    {"alignment", 1, nullptr, 'a'},
+    {"xinerama-head", 1, nullptr, 'm'},
+    {"font", 1, nullptr, 'f'},
 #ifdef OWN_WINDOW
-                                  {"own-window", 0, nullptr, 'o'},
+    {"own-window", 0, nullptr, 'o'},
 #endif
-                                  {"double-buffer", 0, nullptr, 'b'},
-                                  {"window-id", 1, nullptr, 'w'},
+    {"double-buffer", 0, nullptr, 'b'},
+    {"window-id", 1, nullptr, 'w'},
 #endif /* BUILD_X11 */
-                                  {"text", 1, nullptr, 't'},
-                                  {"interval", 1, nullptr, 'u'},
-                                  {"pause", 1, nullptr, 'p'},
+    {"text", 1, nullptr, 't'},
+    {"interval", 1, nullptr, 'u'},
+    {"pause", 1, nullptr, 'p'},
 #if defined(__linux__) || defined(__FreeBSD__) ||        \
     defined(__FreeBSD_kernel__) || defined(__HAIKU__) || \
     defined(__NetBSD__) || defined(__OpenBSD__)
-                                  {"unique", 0, nullptr, 'U'},
+    {"unique", 0, nullptr, 'U'},
 #endif /* Linux || FreeBSD || Haiku || NetBSD || OpenBSD */
-                                  {nullptr, 0, nullptr, 0}};
+    {nullptr, 0, nullptr, 0}};
 
 void setup_inotify() {
 #ifdef HAVE_SYS_INOTIFY_H
@@ -2217,21 +2281,150 @@ void setup_inotify() {
   }
 #endif /* HAVE_SYS_INOTIFY_H */
 }
+static void apply_config_options(lua::state &config, std::string &text,
+                                 int argc, char **argv, bool startup) {
+  reset_optind();
+  while (1) {
+    int c = getopt_long(argc, argv, getopt_string, longopts, nullptr);
+    int startup_pause;
+    char *conv_end;
+
+    if (c == -1) { break; }
+
+    errno = 0;
+    const auto valid_number = [&] {
+      return conv_end != optarg && *conv_end == '\0' && errno != ERANGE;
+    };
+    switch (c) {
+      case 'd':
+        config.pushboolean(true);
+        fork_to_background.lua_set(config);
+        break;
+#if defined(BUILD_X11) || defined(BUILD_WAYLAND)
+      case 'X':
+        config.pushstring(optarg);
+        display_name.lua_set(config);
+        break;
+#endif /* BUILD_X11 || BUILD_WAYLAND */
+#ifdef BUILD_X11
+      case 'f':
+        config.pushstring(optarg);
+        font.lua_set(config);
+        break;
+      case 'a':
+        config.pushstring(optarg);
+        text_alignment.lua_set(config);
+        break;
+      case 'm':
+        config.pushinteger(strtol(optarg, &conv_end, 10));
+        if (!valid_number()) {
+          USER_ERR("'{}' is not a valid xinerama-head index", optarg);
+        }
+        head_index.lua_set(config);
+        break;
+
+#ifdef OWN_WINDOW
+      case 'o':
+        config.pushboolean(true);
+        own_window.lua_set(config);
+        break;
+#endif
+      case 'b':
+        config.pushboolean(true);
+        use_double_buffer.lua_set(config);
+        break;
+#endif /* BUILD_X11 */
+      case 't':
+        text.assign(optarg, strnlen(optarg, max_user_text.get(config)));
+        convert_escapes(text.data());
+        text.resize(strlen(text.c_str()));
+        break;
+
+      case 'u':
+        config.pushnumber(strtod(optarg, &conv_end));
+        if (!valid_number()) {
+          USER_ERR("'{}' is not a valid update interval", optarg);
+        }
+        update_interval.lua_set(config);
+        break;
+
+      case 'i':
+        config.pushinteger(strtol(optarg, &conv_end, 10));
+        if (!valid_number()) {
+          USER_ERR("'{}' is not a valid number of update times", optarg);
+        }
+        total_run_times.lua_set(config);
+        break;
+#ifdef BUILD_X11
+      case 'x':
+        config.pushinteger(strtol(optarg, &conv_end, 10));
+        if (!valid_number()) {
+          USER_ERR("'{}' is not a valid value for the X-position", optarg);
+        }
+        gap_x.lua_set(config);
+        break;
+
+      case 'y':
+        config.pushinteger(strtol(optarg, &conv_end, 10));
+        if (!valid_number()) {
+          USER_ERR("'{}' is not a valid value for the Y-position", optarg);
+        }
+        gap_y.lua_set(config);
+        break;
+#endif /* BUILD_X11 */
+      case 'p':
+        if (startup) {
+          startup_pause = strtol(optarg, nullptr, 10);
+          sleep(startup_pause);
+        }
+        break;
+        // case '?' is handled by main.cc
+    }
+  }
+}
+
+static config_candidate prepare_config(int argc, char **argv) {
+  config_candidate candidate;
+  auto &config = *candidate.config;
+  conky::log::validation_scope validation;
+  try {
+    conky::export_symbols(config);
+    candidate.text = load_config_file(config, config_load::candidate);
+    apply_config_options(config, candidate.text, argc, argv, false);
+    conky::validate_config_settings(config);
+    conky::validate_output_settings(config);
+    validate_config_text(config, candidate.text.c_str());
+    candidate.plan = conky::parse_output_settings(config);
+    if (validation.errors()) {
+      throw conky::error("invalid value in configuration");
+    }
+  } catch (const lua::exception &error) {
+    // A Lua exception owns a reference to the state that produced it.
+    throw conky::error(error.what());
+  }
+  return candidate;
+}
+
+void check_config(int argc, char **argv, bool syntax_only) {
+  set_current_config();
+  if (!syntax_only) {
+    (void)prepare_config(argc, argv);
+    return;
+  }
+  lua::state config;
+  conky::export_symbols(config);
+  try {
+    load_config_file(config, config_load::syntax);
+  } catch (const lua::exception &error) { throw conky::error(error.what()); }
+}
+
 void initialisation(int argc, char **argv) {
   auto _scope = LOG_SCOPE("init");
-  struct sigaction act {
-  }, oact{};
-
   clear_net_stats();
   set_default_configurations();
-
   set_current_config();
   llua_init();
-  load_config_file();
-
-  /* handle other command line arguments */
-
-  reset_optind();
+  auto text = load_config_file(*state, config_load::startup);
 
 #if defined(__FreeBSD__) || defined(__FreeBSD_kernel__)
   if ((kd = kvm_open("/dev/null", "/dev/null", "/dev/null", O_RDONLY,
@@ -2240,99 +2433,14 @@ void initialisation(int argc, char **argv) {
   }
 #endif
 
-  while (1) {
-    int c = getopt_long(argc, argv, getopt_string, longopts, nullptr);
-    int startup_pause;
-    char *conv_end;
+  apply_config_options(*state, text, argc, argv, first_pass != 0);
+  activate_runtime(text, nullptr);
+}
 
-    if (c == -1) { break; }
-
-    switch (c) {
-      case 'd':
-        state->pushboolean(true);
-        fork_to_background.lua_set(*state);
-        break;
-#if defined(BUILD_X11) || defined(BUILD_WAYLAND)
-      case 'X':
-        state->pushstring(optarg);
-        display_name.lua_set(*state);
-        break;
-#endif /* BUILD_X11 || BUILD_WAYLAND */
-#ifdef BUILD_X11
-      case 'f':
-        state->pushstring(optarg);
-        font.lua_set(*state);
-        break;
-      case 'a':
-        state->pushstring(optarg);
-        text_alignment.lua_set(*state);
-        break;
-      case 'm':
-        state->pushinteger(strtol(optarg, &conv_end, 10));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid xinerama-head index", optarg);
-        }
-        head_index.lua_set(*state);
-        break;
-
-#ifdef OWN_WINDOW
-      case 'o':
-        state->pushboolean(true);
-        own_window.lua_set(*state);
-        break;
-#endif
-      case 'b':
-        state->pushboolean(true);
-        use_double_buffer.lua_set(*state);
-        break;
-#endif /* BUILD_X11 */
-      case 't':
-        free_and_zero(global_text);
-        global_text = strndup(optarg, max_user_text.get(*state));
-        convert_escapes(global_text);
-        break;
-
-      case 'u':
-        state->pushnumber(strtod(optarg, &conv_end));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid update interval", optarg);
-        }
-        update_interval.lua_set(*state);
-        break;
-
-      case 'i':
-        state->pushinteger(strtol(optarg, &conv_end, 10));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid number of update times", optarg);
-        }
-        total_run_times.lua_set(*state);
-        break;
-#ifdef BUILD_X11
-      case 'x':
-        state->pushinteger(strtol(optarg, &conv_end, 10));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid value for the X-position", optarg);
-        }
-        gap_x.lua_set(*state);
-        break;
-
-      case 'y':
-        state->pushinteger(strtol(optarg, &conv_end, 10));
-        if (*conv_end != 0) {
-          USER_ERR("'{}' is not a valid value for the Y-position", optarg);
-        }
-        gap_y.lua_set(*state);
-        break;
-#endif /* BUILD_X11 */
-      case 'p':
-        if (first_pass != 0) {
-          startup_pause = strtol(optarg, nullptr, 10);
-          sleep(startup_pause);
-        }
-        break;
-        // case '?' is handled by main.cc
-    }
-  }
+static void activate_runtime(const std::string &text,
+                             const conky::display_reload *replacement) {
+  struct sigaction act {
+  }, oact{};
 
   conky::set_config_settings(*state);
 
@@ -2369,11 +2477,14 @@ void initialisation(int argc, char **argv) {
   // (e.g. ${color}) queries which backends are actually enabled, which is only
   // known once initialization has been attempted. Initialization runs after
   // fork() because X11/Wayland connections cannot survive crossing a fork().
-  conky::initialize_display_outputs();
+  if (replacement) {
+    replacement->activate();
+  } else {
+    conky::initialize_display_outputs();
+  }
 
   /* generate text and get initial size */
-  extract_variable_text(global_text);
-  free_and_zero(global_text);
+  extract_variable_text(text.c_str());
 
   text_buffer = new char[max_user_text.get(*state)];
   memset(text_buffer, 0, max_user_text.get(*state));

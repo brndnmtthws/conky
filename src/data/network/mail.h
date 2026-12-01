@@ -64,7 +64,7 @@ class current_mail_spool_setting
   typedef conky::simple_config_setting<std::string> Base;
 
  protected:
-  virtual std::pair<std::string, bool> do_convert(lua::state &l, int index);
+  std::pair<std::string, bool> do_convert(lua::state &l, int index) override;
 
  public:
   current_mail_spool_setting() : Base("current_mail_spool", "$MAIL", true) {}

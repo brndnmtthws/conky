@@ -31,6 +31,7 @@
 
 #include "output-setting.hh"
 
+#include <algorithm>
 #include <initializer_list>
 #include <optional>
 #include <set>
@@ -43,8 +44,6 @@
 #include "../logging.h"
 #include "../lua/setting.hh"
 #include "../system-details.hh"
-
-extern std::unique_ptr<lua::state> state;  // declared in conky.cc
 
 using conky::output_t;
 
@@ -125,6 +124,27 @@ class output_backend_setting_t
   explicit output_backend_setting_t(const std::string &name) : Base(name) {}
 
  protected:
+  bool valid(lua::state &l, int index) override {
+    if (!parse_output_backends(l, index, name).second) { return false; }
+    if (l.type(index) != lua::TTABLE) { return true; }
+
+    lua::stack_sentry restore(l);
+    index = l.absindex(index);
+    size_t entries = 0;
+    lua::integer last = 0;
+    l.pushnil();
+    while (l.next(index)) {
+      if (l.type(-2) != lua::TNUMBER || !l.is_integer_value(-2) ||
+          l.tointeger(-2) < 1 || l.type(-1) != lua::TSTRING) {
+        return false;
+      }
+      last = std::max(last, l.tointeger(-2));
+      ++entries;
+      l.pop();
+    }
+    return static_cast<size_t>(last) == entries;
+  }
+
   std::set<output_t> getter(lua::state &l) override {
     lua::stack_sentry s(l, -1);
     auto result = parse_output_backends(l, -1, name);
@@ -295,15 +315,15 @@ void reduce_to_single_primary(std::set<output_t> &outputs,
 // Applies deprecated out_to_* hints: the GUI hints only fill a gap (never
 // overriding an explicit `output_backend`), while HTTP and console are
 // additive.
-void apply_legacy_hints(std::set<output_t> &outputs) {
-  if (out_to_wayland.get(*state) && has_no_primary(outputs)) {
+void apply_legacy_hints(std::set<output_t> &outputs, lua::state &config) {
+  if (out_to_wayland.get(config) && has_no_primary(outputs)) {
     outputs.insert(output_t::WAYLAND);
   }
-  if (out_to_ncurses.get(*state) && has_no_primary(outputs)) {
+  if (out_to_ncurses.get(config) && has_no_primary(outputs)) {
     outputs.insert(output_t::NCURSES);
   }
-  if (out_to_http.get(*state)) { outputs.insert(output_t::HTTP); }
-  if (out_to_stdout.get(*state)) { outputs.insert(output_t::CONSOLE); }
+  if (out_to_http.get(config)) { outputs.insert(output_t::HTTP); }
+  if (out_to_stdout.get(config)) { outputs.insert(output_t::CONSOLE); }
 }
 
 // Removes backends this build doesn't support, warning about each dropped one.
@@ -324,12 +344,13 @@ void drop_unsupported(std::set<output_t> &outputs) {
 }
 
 // Adds outputs implied by output-specific settings.
-void apply_from_ambient_settings(std::set<output_t> &outputs) {
-  if (overwrite_file.is_set(*state) || append_file.is_set(*state)) {
+void apply_from_ambient_settings(std::set<output_t> &outputs,
+                                 lua::state &config) {
+  if (overwrite_file.is_set(config) || append_file.is_set(config)) {
     LOG_DEBUG("using file backend due to `overwrite_file`/`append_file`");
     outputs.insert(output_t::FILE);
   }
-  if (out_to_stderr.get(*state)) {
+  if (out_to_stderr.get(config)) {
     LOG_DEBUG("using console backend due to `out_to_stderr` setting");
     outputs.insert(output_t::CONSOLE);
   }
@@ -337,7 +358,9 @@ void apply_from_ambient_settings(std::set<output_t> &outputs) {
 
 // When nothing has been selected yet, infers a default from the session,
 // finally falling back to console.
-void apply_fallback(std::set<output_t> &outputs, conky::info::system *system) {
+void apply_fallback(std::set<output_t> &outputs,
+                    [[maybe_unused]] conky::info::system *system,
+                    [[maybe_unused]] lua::state &config) {
 #ifdef BUILD_GUI
   if (outputs.empty()) {
     LOG_DEBUG("using system display session info to infer default backend...");
@@ -349,7 +372,7 @@ void apply_fallback(std::set<output_t> &outputs, conky::info::system *system) {
           LOG_WARNING(
               "conky wasn't built with Wayland backend, consider using a "
               "different build/installation to use the Wayland backend");
-          if (BUILD_X11_V && out_to_x.get(*state)) {
+          if (BUILD_X11_V && out_to_x.get(config)) {
             LOG_INFO(
                 "using X11 backend via XWayland due to `out_to_x` setting");
             outputs.insert(output_t::X11);
@@ -397,19 +420,32 @@ namespace conky {
 
 std::set<output_t> resolved_outputs;
 
-std::set<output_t> parse_output_settings() {
-  std::set<output_t> result;
-  conky::info::system *system = user_system();
-
-  std::set<output_t> requested = output_backend_setting.get(*state);
-  result.insert(requested.begin(), requested.end());
-
+output_selection_plan parse_output_settings(lua::state &config) {
+  auto result = output_backend_setting.get(config);
+  auto *system = user_system();
   reduce_to_single_primary(result, system->session);
-  apply_legacy_hints(result);
+  apply_legacy_hints(result, config);
   drop_unsupported(result);
-  apply_from_ambient_settings(result);
-  apply_fallback(result, system);
+  apply_from_ambient_settings(result, config);
+  apply_fallback(result, system, config);
   return result;
+}
+
+void validate_output_settings(lua::state &config) {
+  // A primary explicitly requested but impossible in this build must not
+  // silently replace a working widget with a secondary or fallback output.
+  auto requested = output_backend_setting.get(config);
+  apply_legacy_hints(requested, config);
+  const bool has_supported_primary = std::ranges::any_of(
+      PRIMARY_OUTPUTS,
+      [&](auto type) { return requested.contains(type) && is_built(type); });
+  for (auto type : requested) {
+    if (!is_built(type) &&
+        !(has_supported_primary && std::ranges::find(PRIMARY_OUTPUTS, type) !=
+                                       std::end(PRIMARY_OUTPUTS))) {
+      USER_ERR("output '{}' is not supported in this build", type);
+    }
+  }
 }
 
 // Resolves which output backends conky should drive, combining (in order) the

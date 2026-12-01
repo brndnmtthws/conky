@@ -56,7 +56,9 @@
 #include <cairo-xlib.h>
 #endif /* BUILD_LUA_CAIRO_XLIB */
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -196,6 +198,8 @@ static void X11_create_window() {
 namespace conky {
 namespace {
 conky::display_output_x11 x11_output;
+Display *pending_display = nullptr;
+bool reuse_display = false;
 }  // namespace
 
 display_output_x11::display_output_x11()
@@ -203,7 +207,36 @@ display_output_x11::display_output_x11()
   is_graphical = true;
 }
 
+bool x11_prepare_reload(lua::state &config) {
+  const auto name = display_name.get(config);
+  const char *selected = XDisplayName(name.empty() ? nullptr : name.c_str());
+  const bool already_x11 = std::ranges::any_of(
+      active_display_outputs,
+      [](const auto *output) { return output->type == output_t::X11; });
+  const char *current = display != nullptr ? XDisplayString(display) : nullptr;
+  reuse_display = already_x11 && display != nullptr && selected != nullptr &&
+                  current != nullptr && std::strcmp(selected, current) == 0;
+  if (reuse_display) { return true; }
+  pending_display = XOpenDisplay(selected);
+  if (!pending_display) {
+    LOG_ERROR("cannot open display: {}", selected);
+    return false;
+  }
+  return true;
+}
+
+void x11_cancel_reload() {
+  if (pending_display) {
+    XCloseDisplay(pending_display);
+    pending_display = nullptr;
+  }
+  reuse_display = false;
+}
+
+bool x11_reuse_drawable() { return reuse_display; }
+
 bool display_output_x11::initialize() {
+  if (pending_display) { display = std::exchange(pending_display, nullptr); }
   // X global state is set up here rather than in lua config setters, so the
   // settings stay side-effect-free. Order mirrors the settings: open the
   // display, create the window, set up double buffering, then imlib.

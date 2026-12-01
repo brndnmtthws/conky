@@ -32,6 +32,16 @@ target_link_libraries(test-conky
   PRIVATE Catch2
   PUBLIC conky_core
 )
+if(Python3_Interpreter_FOUND)
+  add_dependencies(test-conky conky)
+  add_test(NAME config_check
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-config-check.py
+      $<TARGET_FILE:conky>)
+  set_tests_properties(config_check PROPERTIES
+    TIMEOUT 45 LABELS "integration;cli")
+endif()
+
 if(BUILD_X11 AND BUILD_XFT)
   # The Xft raster test queries the drawable's Render format directly.
   target_link_libraries(test-conky PRIVATE ${X11_Xrender_LIB})

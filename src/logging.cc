@@ -1,5 +1,9 @@
 #include "logging.h"
 
+#include <cstdio>
+#include <string_view>
+#include <utility>
+
 #include <spdlog/pattern_formatter.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
@@ -30,6 +34,44 @@ static thread_local auto tl_spans = make_reserved<conky::log::span>(8);
 
 // Thread-local per-message attributes (set before log call, cleared after)
 static thread_local auto tl_msg_attrs = make_reserved<conky::log::attribute>(4);
+
+static thread_local conky::log::validation_scope *tl_validation = nullptr;
+
+conky::log::validation_scope::validation_scope() : previous(active()) {
+  tl_validation = this;
+}
+
+conky::log::validation_scope::~validation_scope() {
+  tl_validation = previous;
+  if (!captured.empty()) { std::fputs(captured.c_str(), stderr); }
+}
+
+conky::log::validation_scope *conky::log::validation_scope::active() {
+  return tl_validation;
+}
+
+void conky::log::validation_scope::record(spdlog::level::level_enum level,
+                                          fmt::string_view message) {
+  ++counts[static_cast<size_t>(level)];
+  const auto label = spdlog::level::to_string_view(level);
+  captured.append(label.data(), label.size());
+  captured += ": ";
+  captured.append(message.data(), message.size());
+  captured += '\n';
+}
+
+unsigned int conky::log::validation_scope::count(
+    spdlog::level::level_enum level) const {
+  return counts.at(static_cast<size_t>(level));
+}
+
+bool conky::log::validation_scope::errors() const {
+  return count(spdlog::level::err) + count(spdlog::level::critical) != 0U;
+}
+
+const std::string &conky::log::validation_scope::messages() const {
+  return captured;
+}
 
 static std::string format_attrs(
     std::initializer_list<conky::log::attribute> attrs) {
