@@ -57,7 +57,8 @@ def layer_frames(trace):
                 surface = args[1].split("@")[1]
                 output = args[2].split("@")[1] if "@" in args[2] else None
                 generation += 1
-                layers[surface] = (generation, output)
+                layer = args[0].split("@")[1]
+                layers[surface] = (generation, layer, output)
                 entered.pop(surface, None)
                 frames.pop(surface, None)
             case "wl_surface", "enter":
@@ -71,9 +72,9 @@ def layer_frames(trace):
             case "wl_surface", "attach":
                 if args[0].startswith("wl_buffer@") and obj in logical:
                     frames[obj] = (logical[obj], buffers[args[0].split("@")[1]])
-    for surface, (generation, bound) in layers.items():
+    for surface, (generation, layer, bound) in layers.items():
         if surface in frames and surface in entered:
-            yield generation, names.get(bound), names.get(entered[surface]), *frames[surface]
+            yield generation, layer, names.get(bound), names.get(entered[surface]), *frames[surface]
 
 
 def main(conky, sway, swaymsg):
@@ -122,7 +123,7 @@ def main(conky, sway, swaymsg):
             with process([conky, "-c", str(conky_config)], env, trace_path) as widget:
                 def wait_frame(bound, output, scale, after=0):
                     def rendered():
-                        for generation, requested, mapped, logical, pixels in layer_frames(trace_path.read_text()):
+                        for generation, layer, requested, mapped, logical, pixels in layer_frames(trace_path.read_text()):
                             if (
                                 generation > after
                                 and requested == bound
@@ -130,25 +131,32 @@ def main(conky, sway, swaymsg):
                                 and logical[0] >= 200
                                 and pixels == tuple(math.ceil(size * scale) for size in logical)
                             ):
-                                return generation
+                                return generation, layer
                         return None
 
                     return wait_for(widget, trace_path, rendered, f"no frame on {output} at scale {scale}")
 
-                first = wait_frame(target, target, 1.5)
+                first, _ = wait_frame(target, target, 1.5)
                 assert ipc("output", target, "disable")[0]["success"]
-                second = wait_frame(None, fallback, 1, first)
+                second, _ = wait_frame(None, fallback, 1, first)
                 assert ipc("output", target, "enable")[0]["success"]
-                third = wait_frame(target, target, 1.5, second)
+                third, layer = wait_frame(target, target, 1.5, second)
 
+                # Some compositors remove the output without sending closed.
+                # Verify that Conky destroys the layer it actually rendered on.
+                layer_destroyed = re.compile(
+                    rb"->\s+zwlr_layer_surface_v1\s*[@#]"
+                    + layer.encode()
+                    + rb"\.destroy\(\)"
+                )
                 offset = trace_path.stat().st_size
                 assert ipc("output", fallback, "disable")[0]["success"]
                 assert ipc("output", target, "disable")[0]["success"]
                 wait_for(
                     widget,
                     trace_path,
-                    lambda: b".closed(" in trace_path.read_bytes()[offset:],
-                    "the layer surface did not close after losing the last output",
+                    lambda: layer_destroyed.search(trace_path.read_bytes()[offset:]),
+                    "Conky did not destroy its layer surface after losing all outputs",
                 )
                 assert ipc("output", target, "enable")[0]["success"]
                 wait_frame(target, target, 1.5, third)
