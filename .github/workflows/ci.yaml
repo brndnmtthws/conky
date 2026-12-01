@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SCCACHE_VERSION: '0.15.0'
+  SCCACHE_VERSION: '0.20.1'
   SCCACHE_CACHE_SIZE: '128M'
   SCCACHE_IGNORE_SERVER_IO_ERROR: '1'
   # Refresh immutable cache archives on main; PRs only restore them.
@@ -542,6 +542,7 @@ jobs:
       - name: Build AppImage
         run: ./appimage/build.sh --${{ matrix.mode }}
         env:
+          APPIMAGE_BUILD_DIR: ${{ github.workspace }}/build
           RELEASE: "${{ startsWith(github.ref, 'refs/tags/') && 'ON' || 'OFF' }}"
       - name: Show sccache stats
         if: steps.enable-sccache.outcome == 'success'

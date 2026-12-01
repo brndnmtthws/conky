@@ -9,15 +9,19 @@ if [ "$1" == "--debug" ]; then
     export NO_STRIP=1 # disable strip in linuxdeploy
 fi
 
-# building in temporary directory to keep system clean
-# use RAM disk if possible (as in: not building on CI system like Travis, and RAM disk is available)
-if [ "$CI" == "" ] && [ -d /dev/shm ]; then
-    TEMP_BASE=/dev/shm
+# CI keeps generated headers and debug paths under the sccache workspace root.
+# Local builds use a temporary directory, on a RAM disk if available.
+if [ -n "${APPIMAGE_BUILD_DIR:-}" ]; then
+    BUILD_DIR=$APPIMAGE_BUILD_DIR
+    mkdir -- "$BUILD_DIR"
 else
-    TEMP_BASE=/tmp
+    if [ -z "$CI" ] && [ -d /dev/shm ]; then
+        TEMP_BASE=/dev/shm
+    else
+        TEMP_BASE=/tmp
+    fi
+    BUILD_DIR=$(mktemp -d -p "$TEMP_BASE" AppImageLauncher-build-XXXXXX)
 fi
-
-BUILD_DIR=$(mktemp -d -p "$TEMP_BASE" AppImageLauncher-build-XXXXXX)
 
 # make sure to clean up build dir, even if errors occur
 cleanup () {

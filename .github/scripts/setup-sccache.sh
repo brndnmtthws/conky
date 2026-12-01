@@ -7,6 +7,10 @@ if [ "${1:-}" = --enable ]; then
     # Start only after the disk cache has been restored. If startup fails,
     # leave the binary off PATH so CMake can build without it.
     "$bin_dir/sccache" --start-server
+    # Keep paths embedded in cached objects independent of the checkout root.
+    path_map="\"-ffile-prefix-map=$GITHUB_WORKSPACE=.\""
+    printf 'CFLAGS=%s\nCXXFLAGS=%s\n' \
+        "${CFLAGS:+$CFLAGS }$path_map" "${CXXFLAGS:+$CXXFLAGS }$path_map" >> "$GITHUB_ENV"
     printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
     exit 0
 fi
@@ -42,7 +46,8 @@ mkdir -p "$bin_dir" "$HOME/.sccache"
 install -m 755 "$tmp/$archive/sccache" "$bin_dir/sccache"
 "$bin_dir/sccache" --version
 
-printf 'SCCACHE_DIR=%s\n' "$HOME/.sccache" >> "$GITHUB_ENV"
+printf 'SCCACHE_DIR=%s\nSCCACHE_BASEDIRS=%s\n' \
+    "$HOME/.sccache" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
 if [ "${RUNNER_DEBUG:-}" = 1 ]; then
     echo "SCCACHE_RECACHE=true" >> "$GITHUB_ENV"
     echo "Ignoring cached compilation artifacts in debug mode"
