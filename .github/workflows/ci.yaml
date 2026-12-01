@@ -438,17 +438,24 @@ jobs:
     env:
       SCCACHE_KEY: sccache-appimage-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.mode }}
     steps:
-      - run: sudo apt-get -qq update
       - name: Install dependencies
         env:
           MATRIX_OS: ${{ matrix.os }}
         run: |
           # 26.04 renamed the package to libfuse2t64; older releases use libfuse2.
           FUSE_PKG=libfuse2
-          if [ "$MATRIX_OS" = "ubuntu-26.04" ]; then FUSE_PKG=libfuse2t64; fi
-          sudo apt-get install -yqq --no-install-recommends \
+          case "$MATRIX_OS" in
+            ubuntu-22.04) CLANG_VERSION=15 ;;
+            ubuntu-24.04) CLANG_VERSION=18 ;;
+            ubuntu-26.04) CLANG_VERSION=21; FUSE_PKG=libfuse2t64 ;;
+            *) echo "No AppImage toolchain for $MATRIX_OS" >&2; exit 1 ;;
+          esac
+          sudo apt-get -o Acquire::Retries=3 -qq update
+          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
             audacious-dev \
+            "clang-${CLANG_VERSION}" \
             cmake \
+            curl \
             gawk \
             gperf \
             lcov \
@@ -459,7 +466,9 @@ jobs:
             libfreetype-dev \
             libfreetype6-dev \
             libstdc++6 \
-            $FUSE_PKG \
+            "$FUSE_PKG" \
+            "libc++-${CLANG_VERSION}-dev" \
+            "libc++abi-${CLANG_VERSION}-dev" \
             libglib2.0-dev \
             libical-dev \
             libimlib2-dev \
@@ -485,6 +494,7 @@ jobs:
             ninja-build \
             pandoc \
             wayland-protocols
+          printf 'CC=clang-%s\nCXX=clang++-%s\n' "$CLANG_VERSION" "$CLANG_VERSION" >> "$GITHUB_ENV"
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -500,26 +510,6 @@ jobs:
         run: |
           echo "${{ secrets.GPG_DEPLOY_KEY }}" > appimage/secret.gpg
           gpg --import appimage/secret.gpg
-      - name: Set clang version to 15 for ubuntu-22.04
-        if: matrix.os == 'ubuntu-22.04'
-        run: |
-          echo "CLANG_VERSION=15" | tee -a "${GITHUB_ENV}"
-      - name: Set clang version to 18 for ubuntu-24.04
-        if: matrix.os == 'ubuntu-24.04'
-        run: |
-          echo "CLANG_VERSION=18" | tee -a "${GITHUB_ENV}"
-      - name: Set clang version to 21 for ubuntu-26.04
-        if: matrix.os == 'ubuntu-26.04'
-        run: |
-          echo "CLANG_VERSION=21" | tee -a "${GITHUB_ENV}"
-      - name: Install libc++, set CC and CXX env vars
-        run: |
-          sudo apt-get install -yqq --no-install-recommends \
-            "libc++-${CLANG_VERSION}-dev" \
-            "libc++abi-${CLANG_VERSION}-dev"
-          echo "CC=clang-${CLANG_VERSION}" | tee -a "${GITHUB_ENV}"
-          echo "CXX=clang++-${CLANG_VERSION}" | tee -a "${GITHUB_ENV}"
-
       - name: Install sccache
         id: sccache
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
@@ -570,12 +560,17 @@ jobs:
           path: '${{ env.ASSET_NAME }}'
           name: '${{ env.ASSET_NAME }}'
           if-no-files-found: error
+          compression-level: 0
       - name: Upload man page artifact
+        # All variants generate the same man page; only the canonical build uploads it.
+        if: matrix.os == 'ubuntu-22.04' && matrix.arch == 'x86_64' && matrix.mode == 'release'
         uses: actions/upload-artifact@v7
         with:
           name: conky.1.gz
           path: conky.1.gz
           overwrite: true
+          if-no-files-found: error
+          compression-level: 0
       - name: Save compilation cache
         if: github.ref == 'refs/heads/main' && steps.enable-sccache.outcome == 'success' && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true'
         continue-on-error: true
