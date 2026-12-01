@@ -39,7 +39,8 @@ if(Python3_Interpreter_FOUND)
       ${CMAKE_CURRENT_SOURCE_DIR}/test-config-check.py
       $<TARGET_FILE:conky>)
   set_tests_properties(config_check PROPERTIES
-    TIMEOUT 45 LABELS "integration;cli")
+    TIMEOUT 45 LABELS "integration;cli"
+    ENVIRONMENT "CONKY_TEST_GUI=$<BOOL:${BUILD_GUI}>")
 endif()
 
 if(BUILD_X11 AND BUILD_XFT)

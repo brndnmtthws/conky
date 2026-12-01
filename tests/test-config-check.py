@@ -41,10 +41,10 @@ class ConfigCheck(unittest.TestCase):
 
     def test_strict_check_accepts_valid_config_without_running_collectors(self):
         marker = Path(self.directory.name) / "collector-ran"
-        result = self.check(
-            config("output_backend = 'console', font = 'MissingFontForCheck'",
-                   f'${{exec "touch {marker}"}}')
-        )
+        settings = "output_backend = 'console'"
+        if os.environ.get("CONKY_TEST_GUI") == "1":
+            settings += ", font = 'MissingFontForCheck'"
+        result = self.check(config(settings, f'${{exec "touch {marker}"}}'))
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertFalse(marker.exists(), "check constructed an exec collector")
         self.assertEqual(self.check(config("", "plain"), "--check-config=syntax").returncode, 0)
