@@ -96,10 +96,10 @@ void layer_shell_surface::handle_configure(void *data,
                                            zwlr_layer_surface_v1 *surface,
                                            uint32_t serial, uint32_t width,
                                            uint32_t height) {
-  (void)data;
   (void)width;
   (void)height;
   zwlr_layer_surface_v1_ack_configure(surface, serial);
+  static_cast<layer_shell_surface *>(data)->m_configured = true;
 }
 
 void layer_shell_surface::handle_closed(void *data,
@@ -147,8 +147,8 @@ void xdg_shell_surface::set_size(uint32_t width, uint32_t height) {
 void xdg_shell_surface::handle_surface_configure(void *data,
                                                  xdg_surface *surface,
                                                  uint32_t serial) {
-  (void)data;
   xdg_surface_ack_configure(surface, serial);
+  static_cast<xdg_shell_surface *>(data)->m_configured = true;
 }
 
 void xdg_shell_surface::handle_toplevel_configure(void *data,

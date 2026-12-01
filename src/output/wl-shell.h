@@ -72,6 +72,9 @@ class shell_surface {
  public:
   virtual ~shell_surface() = default;
 
+  // A client may not attach its first buffer until configure is acknowledged.
+  bool configured() const { return m_configured; }
+
   /// @brief Push the desired logical surface size to the role.
   virtual void set_size(uint32_t width, uint32_t height) = 0;
 
@@ -94,6 +97,9 @@ class shell_surface {
 
   /// @brief Whether the role can reserve screen space (struts/anchoring).
   virtual bool supports_struts() const { return false; }
+
+ protected:
+  bool m_configured = false;
 };
 
 /// @brief Called when the compositor closes the shell surface (toplevel close

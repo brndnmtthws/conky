@@ -256,8 +256,8 @@ bool display_output_x11::shutdown() {
   return true;
 }
 
-void process_surface_events(conky::display_output_x11 *surface,
-                            Display *display);
+static bool process_surface_events(conky::display_output_x11 *surface,
+                                   Display *display);
 
 bool display_output_x11::main_loop_wait(double t) {
   /* wait for X event or timeout */
@@ -285,6 +285,21 @@ bool display_output_x11::main_loop_wait(double t) {
     }
   }
 
+  const bool topology_changed = process_surface_events(this, display);
+  if (topology_changed) {
+    if (!window.owned) { clear_text(0); }
+    update_x11_workarea();
+    need_to_update = 1;
+  }
+  // Reflow after the WM acknowledges any resize/move already in flight.
+  static bool reflow_pending = false;
+  reflow_pending |= topology_changed;
+  const bool reflow = reflow_pending && !window.pending_configure_request;
+  if (reflow) {
+    reflow_pending = false;
+    need_to_update = 1;
+  }
+
   vec2i border_total = vec2i::uniform(get_border_total());
   if (need_to_update != 0) {
 #ifdef OWN_WINDOW
@@ -294,6 +309,20 @@ bool display_output_x11::main_loop_wait(double t) {
     need_to_update = 0;
     selected_font = 0;
     update_text_area();
+#ifdef HAVE_XRANDR
+    if (!window.pending_configure_request) {
+#ifdef OWN_WINDOW
+      if (window.owned && fixed_pos == 0) {
+        window.geometry.set_pos(x11_keep_on_screen(window.geometry));
+      }
+#endif
+      if (!window.owned) {
+        const auto pos = x11_keep_on_screen(window.geometry);
+        text_start += pos - window.geometry.pos();
+        window.geometry.set_pos(pos);
+      }
+    }
+#endif
 
 #ifdef OWN_WINDOW
     if (own_window.get(*state)) {
@@ -383,7 +412,7 @@ bool display_output_x11::main_loop_wait(double t) {
       }
 
       /* update struts */
-      if (changed != 0) {
+      if (changed != 0 || reflow) {
         auto window_type = own_window_type.get(*state);
         // Openbox will implicitly set struts even for window_type::DOCK
         if (window_type == window_type::PANEL) { set_struts(); }
@@ -404,8 +433,6 @@ bool display_output_x11::main_loop_wait(double t) {
       XUnionRectWithRegion(&rect, window.repaint_region, window.repaint_region);
     }
   }
-
-  process_surface_events(this, display);
 
 #ifdef BUILD_XDAMAGE
   if (window.window_damage) {
@@ -875,16 +902,25 @@ static bool is_window_opaque_to_events() {
   return false;
 }
 
-void process_surface_events(conky::display_output_x11 *surface,
-                            Display *display) {
+static bool process_surface_events(conky::display_output_x11 *surface,
+                                   Display *display) {
   int pending = XPending(display);
-  if (pending == 0) return;
+  if (pending == 0) return false;
+  bool topology_changed = false;
 
   LOG_TRACE("processing {} X11 events", pending);
 
   /* handle X events */
   while (XPending(display) != 0) {
-    auto ev = conky::x11::event::read(display);
+    XEvent raw;
+    XNextEvent(display, &raw);
+#ifdef HAVE_XRANDR
+    if (x11_handle_topology_event(raw)) {
+      topology_changed = true;
+      continue;
+    }
+#endif
+    conky::x11::event ev(display, raw);
 
     // Holds a propagated event in case a handler decides it would be correct
     // to propagate it.
@@ -898,6 +934,7 @@ void process_surface_events(conky::display_output_x11 *surface,
   }
 
   LOG_TRACE("done processing {} events", pending);
+  return topology_changed;
 }
 
 void display_output_x11::sigterm_cleanup() {
