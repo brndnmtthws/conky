@@ -378,7 +378,6 @@ bool validate_raw_setting(lua::state &l, const char *name) {
   }
   return Traits::convert(l, -1, name).second;
 }
-
 static bool validate_wayland_doctor_settings(lua::state &l) {
   bool valid = true;
   valid = validate_raw_setting<std::string>(l, "display") && valid;
@@ -392,7 +391,7 @@ static bool validate_wayland_doctor_settings(lua::state &l) {
   valid = validate_raw_setting<int>(l, "gap_y") && valid;
   return valid;
 }
-#endif
+#endif  // BUILD_WAYLAND
 static bool validate_doctor_config_table(lua::state &l) {
   lua::stack_sentry sentry(l);
   l.getglobal("conky");
