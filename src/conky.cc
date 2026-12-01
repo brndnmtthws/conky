@@ -647,22 +647,16 @@ void generate_text_internal(char *p, int p_max_size, struct text_object root) {
         LOG_TRACE("ifblock condition false, skipping to else/endif");
         if (obj->ifblock_next != nullptr) { obj = obj->ifblock_next; }
       }
-    } else {
-      const auto draw_sample = [&](auto value, auto draw) {
-        const double sample = value(obj);
-        if (std::isfinite(sample)) { draw(obj, p, p_max_size, sample); }
-      };
-      if (obj->callbacks.barval != nullptr) {
-        draw_sample(obj->callbacks.barval, new_bar);
-      } else if (obj->callbacks.gaugeval != nullptr) {
-        draw_sample(obj->callbacks.gaugeval, new_gauge);
+    } else if (obj->callbacks.barval != nullptr) {
+      new_bar(obj, p, p_max_size, (*obj->callbacks.barval)(obj));
+    } else if (obj->callbacks.gaugeval != nullptr) {
+      new_gauge(obj, p, p_max_size, (*obj->callbacks.gaugeval)(obj));
 #ifdef BUILD_GUI
-      } else if (obj->callbacks.graphval != nullptr) {
-        draw_sample(obj->callbacks.graphval, new_graph);
+    } else if (obj->callbacks.graphval != nullptr) {
+      new_graph(obj, p, p_max_size, (*obj->callbacks.graphval)(obj));
 #endif /* BUILD_GUI */
-      } else if (obj->callbacks.percentage != nullptr) {
-        percent_print(p, p_max_size, (*obj->callbacks.percentage)(obj));
-      }
+    } else if (obj->callbacks.percentage != nullptr) {
+      percent_print(p, p_max_size, (*obj->callbacks.percentage)(obj));
     }
 
     a = strlen(p);
