@@ -2172,39 +2172,41 @@ const char *getopt_string =
 #endif
     ;
 
-const struct option longopts[] = {{"help", 0, nullptr, 'h'},
-                                  {"version", 0, nullptr, 'v'},
-                                  {"short-version", 0, nullptr, 'V'},
-                                  {"quiet", 0, nullptr, 'q'},
-                                  {"debug", 0, nullptr, 'D'},
-                                  {"concise", 0, nullptr, 'L'},
-                                  {"config", 1, nullptr, 'c'},
+const struct option longopts[] = {
+    {"help", 0, nullptr, 'h'},
+    {"list-devices", 0, nullptr, option_list_devices},
+    {"version", 0, nullptr, 'v'},
+    {"short-version", 0, nullptr, 'V'},
+    {"quiet", 0, nullptr, 'q'},
+    {"debug", 0, nullptr, 'D'},
+    {"concise", 0, nullptr, 'L'},
+    {"config", 1, nullptr, 'c'},
 #ifdef BUILD_BUILTIN_CONFIG
-                                  {"print-config", 0, nullptr, 'C'},
+    {"print-config", 0, nullptr, 'C'},
 #endif
-                                  {"daemonize", 0, nullptr, 'd'},
+    {"daemonize", 0, nullptr, 'd'},
 #if defined(BUILD_X11) || defined(BUILD_WAYLAND)
-                                  {"display", 1, nullptr, 'X'},
+    {"display", 1, nullptr, 'X'},
 #endif /* BUILD_X11 || BUILD_WAYLAND */
 #ifdef BUILD_X11
-                                  {"alignment", 1, nullptr, 'a'},
-                                  {"xinerama-head", 1, nullptr, 'm'},
-                                  {"font", 1, nullptr, 'f'},
+    {"alignment", 1, nullptr, 'a'},
+    {"xinerama-head", 1, nullptr, 'm'},
+    {"font", 1, nullptr, 'f'},
 #ifdef OWN_WINDOW
-                                  {"own-window", 0, nullptr, 'o'},
+    {"own-window", 0, nullptr, 'o'},
 #endif
-                                  {"double-buffer", 0, nullptr, 'b'},
-                                  {"window-id", 1, nullptr, 'w'},
+    {"double-buffer", 0, nullptr, 'b'},
+    {"window-id", 1, nullptr, 'w'},
 #endif /* BUILD_X11 */
-                                  {"text", 1, nullptr, 't'},
-                                  {"interval", 1, nullptr, 'u'},
-                                  {"pause", 1, nullptr, 'p'},
+    {"text", 1, nullptr, 't'},
+    {"interval", 1, nullptr, 'u'},
+    {"pause", 1, nullptr, 'p'},
 #if defined(__linux__) || defined(__FreeBSD__) ||        \
     defined(__FreeBSD_kernel__) || defined(__HAIKU__) || \
     defined(__NetBSD__) || defined(__OpenBSD__)
-                                  {"unique", 0, nullptr, 'U'},
+    {"unique", 0, nullptr, 'U'},
 #endif /* Linux || FreeBSD || Haiku || NetBSD || OpenBSD */
-                                  {nullptr, 0, nullptr, 0}};
+    {nullptr, 0, nullptr, 0}};
 
 void setup_inotify() {
 #ifdef HAVE_SYS_INOTIFY_H

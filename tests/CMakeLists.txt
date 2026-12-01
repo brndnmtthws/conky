@@ -38,6 +38,15 @@ if(BUILD_X11 AND BUILD_XFT)
 endif()
 catch_discover_tests(test-conky)
 
+if(Python3_Interpreter_FOUND)
+  add_dependencies(test-conky conky)
+  add_test(NAME device_discovery
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-device-discovery.py $<TARGET_FILE:conky>
+      $<BOOL:${OS_LINUX}> $<BOOL:${BUILD_NVIDIA_NVML}>)
+  set_tests_properties(device_discovery PROPERTIES TIMEOUT 15 LABELS "integration")
+endif()
+
 if(BUILD_X11)
   # Catch2 discovers tests after configuration. Apply the display lock once
   # those tests exist, without serializing the rest of the Catch2 suite.

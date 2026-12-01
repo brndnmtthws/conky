@@ -127,6 +127,9 @@ set(conky_sources
   data/hardware/cpu.h
   data/hardware/diskio.cc
   data/hardware/diskio.h
+  data/hardware/hwmon-devices.cc
+  data/hardware/hwmon-devices.hh
+  data/hardware/nvidia-selector.hh
   data/entropy.cc
   data/entropy.h
   data/exec.cc

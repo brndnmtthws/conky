@@ -32,10 +32,11 @@
 #include <dlfcn.h>
 
 #include <array>
-#include <charconv>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
+#include <ostream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -45,6 +46,7 @@
 
 #include "../../conky.h"
 #include "../../logging.h"
+#include "nvidia-selector.hh"
 
 void init_nvml();
 
@@ -55,6 +57,7 @@ struct nvml_init {
   std::string nvml_version = "";
 
   std::vector<std::unique_ptr<Device>> devices;
+  std::unordered_map<std::string, std::unique_ptr<Device>> uuid_devices;
 
   Device* get_or_create_device(unsigned int gpu_index) {
     init_nvml();
@@ -73,6 +76,11 @@ struct nvml_init {
 
 static nvml_init init{};
 
+static void* nvml_driver() {
+  static void* handle = dlopen("libnvidia-ml.so.1", RTLD_LAZY);
+  return handle;
+}
+
 // The bundled NVML stub ships its own nvmlErrorString that returns a multi-line
 // loader banner for codes it doesn't recognize. Resolve the real implementation
 // from the installed driver's libnvidia-ml.so.1 at runtime instead (it's
@@ -81,7 +89,7 @@ static nvml_init init{};
 static std::string nvml_error_string(nvmlReturn_t ret) {
   using error_string_fn = const char* (*)(nvmlReturn_t);
   static error_string_fn real_error_string = []() -> error_string_fn {
-    void* handle = dlopen("libnvidia-ml.so.1", RTLD_LAZY);
+    void* handle = nvml_driver();
     if (handle == nullptr) { return nullptr; }
     return reinterpret_cast<error_string_fn>(dlsym(handle, "nvmlErrorString"));
   }();
@@ -107,15 +115,15 @@ void init_nvml() {
   init.is_init = true;
 
   constexpr unsigned int dvsize = NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE;
-  init.driver_version.resize(dvsize, 0);
+  char driver_version[dvsize]{};
 
-  ret = nvmlSystemGetDriverVersion(init.driver_version.data(), dvsize);
+  ret = nvmlSystemGetDriverVersion(driver_version, dvsize);
   if (ret != NVML_SUCCESS) {
     LOG_WARNING("Unable to get NVIDIA driver version: {}",
                 nvml_error_string(ret));
     return;
   }
-  init.driver_version.resize(std::strlen(init.driver_version.c_str()));
+  init.driver_version = driver_version;
   LOG_DEBUG("NVIDIA driver version is {}", init.driver_version);
 
   constexpr unsigned int nvmlsize = NVML_SYSTEM_NVML_VERSION_BUFFER_SIZE;
@@ -150,6 +158,10 @@ std::unique_ptr<Device> Device::create(unsigned int gpu_index) {
     return nullptr;
   }
 
+  return from_handle(d);
+}
+
+std::unique_ptr<Device> Device::from_handle(nvmlDevice_t d) {
   auto device = std::make_unique<Device>(d);
   device->query_model_name();
   device->query_pstate_min_max();
@@ -501,7 +513,7 @@ Device::MemInfo Device::get_mem_info() const {
   };
 }
 
-int Device::get_gpu_temp() const {
+std::optional<int> Device::get_gpu_temp() const {
 #if defined(nvmlTemperature_v1)
   // Preferred versioned query, when both the header declares it and the loaded
   // driver implements it. Otherwise fall through to the classic API below,
@@ -530,13 +542,13 @@ int Device::get_gpu_temp() const {
       LOG_WARNING("Unable to get GPU temperature: {}", nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return static_cast<int>(temp);
 }
 
-unsigned int Device::get_clock_freq(nvmlClockType_t clock,
-                                    bool* did_warn) const {
+std::optional<unsigned int> Device::get_clock_freq(nvmlClockType_t clock,
+                                                   bool* did_warn) const {
   static std::array<const char*, NVML_CLOCK_COUNT> names = {
       "GPU",
       "SM",
@@ -554,31 +566,22 @@ unsigned int Device::get_clock_freq(nvmlClockType_t clock,
                   nvml_error_string(ret));
       *did_warn = true;
     }
+    return std::nullopt;
   }
   return freq;
 }
 
-unsigned int Device::get_gpu_freq() const {
+std::optional<unsigned int> Device::get_gpu_freq() const {
   static bool did_warn = false;
   return this->get_clock_freq(NVML_CLOCK_GRAPHICS, &did_warn);
 }
 
-unsigned int Device::get_mem_freq() const {
+std::optional<unsigned int> Device::get_mem_freq() const {
   static bool did_warn = false;
   return this->get_clock_freq(NVML_CLOCK_MEM, &did_warn);
 }
 
-unsigned int Device::get_sm_freq() const {
-  static bool did_warn = false;
-  return this->get_clock_freq(NVML_CLOCK_SM, &did_warn);
-}
-
-unsigned int Device::get_video_freq() const {
-  static bool did_warn = false;
-  return this->get_clock_freq(NVML_CLOCK_VIDEO, &did_warn);
-}
-
-unsigned int Device::get_video_dec_util() const {
+std::optional<unsigned int> Device::get_video_dec_util() const {
   unsigned int util = 0;
   unsigned int sampling = 0;
   auto ret = nvmlDeviceGetDecoderUtilization(this->device, &util, &sampling);
@@ -589,12 +592,12 @@ unsigned int Device::get_video_dec_util() const {
                   nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return util;
 }
 
-unsigned int Device::get_video_enc_util() const {
+std::optional<unsigned int> Device::get_video_enc_util() const {
   unsigned int util = 0;
   unsigned int sampling = 0;
   auto ret = nvmlDeviceGetEncoderUtilization(this->device, &util, &sampling);
@@ -605,12 +608,12 @@ unsigned int Device::get_video_enc_util() const {
                   nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return util;
 }
 
-unsigned int Device::get_pcie_throughput_tx() const {
+std::optional<unsigned int> Device::get_pcie_throughput_tx() const {
   unsigned int tx;
   auto ret =
       nvmlDeviceGetPcieThroughput(this->device, NVML_PCIE_UTIL_TX_BYTES, &tx);
@@ -621,12 +624,12 @@ unsigned int Device::get_pcie_throughput_tx() const {
                   nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return tx;
 }
 
-unsigned int Device::get_pcie_throughput_rx() const {
+std::optional<unsigned int> Device::get_pcie_throughput_rx() const {
   unsigned int rx;
   auto ret =
       nvmlDeviceGetPcieThroughput(this->device, NVML_PCIE_UTIL_RX_BYTES, &rx);
@@ -637,12 +640,12 @@ unsigned int Device::get_pcie_throughput_rx() const {
                   nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return rx;
 }
 
-unsigned int Device::get_gpu_util() const {
+std::optional<unsigned int> Device::get_gpu_util() const {
   nvmlUtilization_t util = {};
   auto ret = nvmlDeviceGetUtilizationRates(this->device, &util);
   if (ret != NVML_SUCCESS) {
@@ -651,7 +654,7 @@ unsigned int Device::get_gpu_util() const {
       LOG_WARNING("Unable to get GPU utilization: {}", nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return util.gpu;
 }
@@ -670,11 +673,11 @@ nvmlPstates_t Device::get_pstate() const {
   return pstate;
 }
 
-unsigned int Device::get_fan_speed() const {
+std::optional<unsigned int> Device::get_fan_speed() const {
   // A device with no addressable fan (e.g. a laptop GPU whose fan is driven by
   // the chassis) reports zero fans, and querying fan 0 returns
   // INVALID_ARGUMENT.
-  if (this->num_fans.value == 0) { return 0; }
+  if (this->num_fans.value == 0) { return std::nullopt; }
 
 #if defined(nvmlFanSpeedInfo_v1)
   // RPM fan speed (nvmlDeviceGetFanSpeedRPM) is only declared by newer NVML
@@ -691,22 +694,22 @@ unsigned int Device::get_fan_speed() const {
       LOG_WARNING("Unable to get fan speed: {}", nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return info.speed;
 #else
-  return 0;
+  return std::nullopt;
 #endif
 }
 
-unsigned int Device::get_fan_level() const {
+std::optional<unsigned int> Device::get_fan_level() const {
   // Nvidia's docs have this note about nvmlDeviceGetFanSpeed_v2:
   // https://docs.nvidia.com/deploy/nvml-api/group__nvmlDeviceQueries.html#group__nvmlDeviceQueries_1g888c927906705a639b1ac4bdf6b7bfef)
   // The fan speed is expressed as a percentage of the product's maximum noise
   // tolerance fan speed. This value may exceed 100% in certain cases.
 
   // Since when is a percentage a speed?
-  if (this->num_fans.value == 0) { return 0; }
+  if (this->num_fans.value == 0) { return std::nullopt; }
 
   unsigned int level = 0;
   auto ret = nvmlDeviceGetFanSpeed_v2(this->device, 0, &level);
@@ -716,12 +719,12 @@ unsigned int Device::get_fan_level() const {
       LOG_WARNING("Unable to get fan level: {}", nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
   return level;
 }
 
-unsigned int Device::get_power_one_sec_avg() const {
+std::optional<unsigned int> Device::get_power_one_sec_avg() const {
   nvmlFieldValue_t query = {.fieldId = NVML_FI_DEV_POWER_AVERAGE};
   auto ret = nvmlDeviceGetFieldValues(this->device, 1, &query);
   if (ret == NVML_SUCCESS) { ret = query.nvmlReturn; }
@@ -732,13 +735,13 @@ unsigned int Device::get_power_one_sec_avg() const {
                   nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
 
   return query.value.uiVal;
 }
 
-unsigned int Device::get_power_instant() const {
+std::optional<unsigned int> Device::get_power_instant() const {
   nvmlFieldValue_t query = {.fieldId = NVML_FI_DEV_POWER_INSTANT};
   auto ret = nvmlDeviceGetFieldValues(this->device, 1, &query);
   if (ret == NVML_SUCCESS) { ret = query.nvmlReturn; }
@@ -748,7 +751,7 @@ unsigned int Device::get_power_instant() const {
       LOG_WARNING("Unable to get power: {}", nvml_error_string(ret));
       did_warn = true;
     }
-    return 0;
+    return std::nullopt;
   }
 
   return query.value.uiVal;
@@ -785,7 +788,7 @@ const char* Device::get_architecture_name() const {
       LOG_WARNING("Unable to get GPU architecture");
       did_warn = true;
     }
-    return names[0];
+    return nullptr;
   }
 
   // A newer driver may report an architecture beyond this table; treat any
@@ -806,9 +809,56 @@ void shutdown_nvml() {
     init.driver_version = "";
 
     init.devices.clear();
+    init.uuid_devices.clear();
 
     LOG_TRACE("shutdown NVML");
   }
+}
+
+static nvmlDevice_t resolve_gpu_uuid(const std::string& uuid) {
+  if (!conky::nvidia::valid_gpu_uuid(uuid) || nvml_driver() == nullptr) {
+    return nullptr;
+  }
+  init_nvml();
+  if (!init.is_init) { return nullptr; }
+  nvmlDevice_t handle;
+  char actual[NVML_DEVICE_UUID_BUFFER_SIZE]{};
+  if (nvmlDeviceGetHandleByUUID(uuid.c_str(), &handle) != NVML_SUCCESS ||
+      nvmlDeviceGetUUID(handle, actual, sizeof(actual)) != NVML_SUCCESS ||
+      uuid != actual) {
+    return nullptr;
+  }
+  return handle;
+}
+
+void list_nvml_devices(std::ostream& out) {
+  out << "NVIDIA (NVML):\n";
+  constexpr auto unavailable =
+      "  (discovery unavailable; check the NVIDIA driver)\n";
+  if (nvml_driver() == nullptr) {
+    out << unavailable;
+    return;
+  }
+  init_nvml();
+  unsigned int count;
+  if (!init.is_init || nvmlDeviceGetCount_v2(&count) != NVML_SUCCESS) {
+    out << unavailable;
+    return;
+  }
+
+  bool found = false;
+  for (unsigned int index = 0; index < count; ++index) {
+    nvmlDevice_t handle;
+    char uuid[NVML_DEVICE_UUID_BUFFER_SIZE]{};
+    if (nvmlDeviceGetHandleByIndex(index, &handle) != NVML_SUCCESS ||
+        nvmlDeviceGetUUID(handle, uuid, sizeof(uuid)) != NVML_SUCCESS ||
+        resolve_gpu_uuid(uuid) != handle) {
+      continue;
+    }
+    out << "  ${nvidia gputemp " << uuid << "}\n";
+    found = true;
+  }
+  if (!found) { out << "  (no GPUs with a usable UUID found)\n"; }
 }
 
 enum class QueryAttribute : uint8_t {
@@ -855,8 +905,34 @@ enum class QueryAttribute : uint8_t {
 struct ParsedQuery {
   QueryAttribute attr;
   unsigned int gpu_id;
+  std::string gpu_uuid;
 
-  ParsedQuery(QueryAttribute q, unsigned int id = 0) : attr(q), gpu_id(id) {}
+  bool is_stable() const { return !gpu_uuid.empty(); }
+
+  Device* get_device() {
+    if (!is_stable()) { return init.get_or_create_device(gpu_id); }
+    auto handle = resolve_gpu_uuid(gpu_uuid);
+    if (!handle) {
+      init.uuid_devices.erase(gpu_uuid);
+      return nullptr;
+    }
+    auto& device = init.uuid_devices[gpu_uuid];
+    if (!device || device->handle() != handle) {
+      device = Device::from_handle(handle);
+    }
+    return device.get();
+  }
+
+  double unavailable() const {
+    return is_stable() ? std::numeric_limits<double>::quiet_NaN() : 0.0;
+  }
+
+  // Keep the historical zero on failed live queries by index only.
+  template <typename T>
+  std::optional<T> numeric(std::optional<T> reading) const {
+    if (!reading && !is_stable()) { return T{}; }
+    return reading;
+  }
 
   struct ParseAttrResult {
     bool success;
@@ -884,23 +960,6 @@ struct ParsedQuery {
     res.success = true;
     res.attr = search->second;
     return res;
-  }
-
-  static std::pair<unsigned int, std::string_view> parse_gpu_id(
-      const std::string_view& arg) {
-    auto last_pos = arg.find_last_of(' ');
-    if (last_pos != std::string_view::npos) {
-      unsigned int gpu_id = 0;
-      auto gpu_arg = arg.substr(last_pos + 1);
-      auto _res = std::from_chars(gpu_arg.data(),
-                                  gpu_arg.data() + gpu_arg.length(), gpu_id);
-      // Ignore if std::from_chars failed as gpu_id will be 0
-
-      // Remove the gpu_id from the end of arg
-      return {gpu_id, arg.substr(0, last_pos)};
-    }
-
-    return {0, arg};
   }
 };
 
@@ -996,16 +1055,15 @@ const ParsedQuery::attribute_map_type ParsedQuery::attr_names_nvidiagraph =
 bool create_nvml_query(text_object* obj, const char* arg, NVMLQueryType type) {
   if (!arg) { return false; }
 
-  // Get the gpu_id, starting from the back of arg
-  auto arg_view = std::string_view(arg);
-  auto [gpu_id, rest_view] = ParsedQuery::parse_gpu_id(arg_view);
+  auto [rest_view, gpu_uuid, gpu_id] = conky::nvidia::parse_gpu_argument(arg);
 
   // Get the argument
-  auto pos = rest_view.find_first_of(' ');
+  auto pos = rest_view.find_first_of(gpu_uuid.empty() ? " " : " \t");
   std::string_view attr_arg;
   if (pos == std::string_view::npos) {
     // Only one argument
     attr_arg = rest_view;
+    if (!gpu_uuid.empty()) { rest_view = {}; }
   } else {
     attr_arg = rest_view.substr(0, pos);
 
@@ -1058,8 +1116,9 @@ bool create_nvml_query(text_object* obj, const char* arg, NVMLQueryType type) {
       // Make sure scan_graph gets a null terminated string
       std::string rest_str = std::string(rest_view);
 
-      auto data_key =
-          graph_data_key{fmt::format("nvidia:{}:{}", gpu_id, attr_arg)};
+      auto data_key = graph_data_key{
+          gpu_uuid.empty() ? fmt::format("nvidia:{}:{}", gpu_id, attr_arg)
+                           : fmt::format("nvidia:{}:{}", gpu_uuid, attr_arg)};
       scan_graph(obj, rest_str.c_str(), 100.0, FALSE, data_key);
 
       attr = parsed_attr;
@@ -1068,27 +1127,31 @@ bool create_nvml_query(text_object* obj, const char* arg, NVMLQueryType type) {
   }
 
   // Save the query in obj
-  ParsedQuery* query = new ParsedQuery(attr, gpu_id);
-  obj->data.opaque = query;
+  obj->data.opaque = new ParsedQuery{attr, gpu_id, std::string(gpu_uuid)};
   return true;
 }
 
 void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
   auto query = static_cast<ParsedQuery*>(obj->data.opaque);
-  auto device = init.get_or_create_device(query->gpu_id);
-  if (!device) {
-    LOG_DEBUG("No NVIDIA GPU {} available", query->gpu_id);
-    return;
-  }
+  if (query->is_stable()) { snprintf(output, max_output, "N/A"); }
+  auto device = query->get_device();
+  if (!device) { return; }
 
   switch (query->attr) {
     case QueryAttribute::DriverVersion:
-      snprintf(output, max_output, "%s", init.driver_version.c_str());
+      if (!query->is_stable() || !init.driver_version.empty()) {
+        snprintf(output, max_output, "%s", init.driver_version.c_str());
+      }
       break;
 
-    case QueryAttribute::Architecture:
-      snprintf(output, max_output, "%s", device->get_architecture_name());
+    case QueryAttribute::Architecture: {
+      if (const auto* name = device->get_architecture_name()) {
+        snprintf(output, max_output, "%s", name);
+      } else if (!query->is_stable()) {
+        snprintf(output, max_output, "Unknown");
+      }
       break;
+    }
 
     case QueryAttribute::ModelName: {
       const auto& model_name = device->get_model_name();
@@ -1102,8 +1165,9 @@ void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
     }
 
     case QueryAttribute::GPUTemp: {
-      auto temp = device->get_gpu_temp();
-      snprintf(output, max_output, "%i", temp);
+      if (auto value = query->numeric(device->get_gpu_temp())) {
+        snprintf(output, max_output, "%i", *value);
+      }
       break;
     }
 
@@ -1119,8 +1183,9 @@ void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
     }
 
     case QueryAttribute::GPUFreq: {
-      auto freq = device->get_gpu_freq();
-      snprintf(output, max_output, "%u", freq);
+      if (auto value = query->numeric(device->get_gpu_freq())) {
+        snprintf(output, max_output, "%u", *value);
+      }
       break;
     }
 
@@ -1147,32 +1212,37 @@ void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
     }
 
     case QueryAttribute::GPUUtil: {
-      auto util = device->get_gpu_util();
-      snprintf(output, max_output, "%u", util);
+      if (auto value = query->numeric(device->get_gpu_util())) {
+        snprintf(output, max_output, "%u", *value);
+      }
       break;
     }
 
     case QueryAttribute::VideoDecUtil: {
-      auto util = device->get_video_dec_util();
-      snprintf(output, max_output, "%u", util);
+      if (auto value = query->numeric(device->get_video_dec_util())) {
+        snprintf(output, max_output, "%u", *value);
+      }
       break;
     }
 
     case QueryAttribute::VideoEncUtil: {
-      auto util = device->get_video_enc_util();
-      snprintf(output, max_output, "%u", util);
+      if (auto value = query->numeric(device->get_video_enc_util())) {
+        snprintf(output, max_output, "%u", *value);
+      }
       break;
     }
 
     case QueryAttribute::PcieThroughputTx: {
-      auto throughput = device->get_pcie_throughput_tx();
-      human_readable(throughput * 1024LL, output, max_output);
+      if (auto value = query->numeric(device->get_pcie_throughput_tx())) {
+        human_readable(*value * 1024LL, output, max_output);
+      }
       break;
     }
 
     case QueryAttribute::PcieThroughputRx: {
-      auto throughput = device->get_pcie_throughput_rx();
-      human_readable(throughput * 1024LL, output, max_output);
+      if (auto value = query->numeric(device->get_pcie_throughput_rx())) {
+        human_readable(*value * 1024LL, output, max_output);
+      }
       break;
     }
 
@@ -1210,7 +1280,7 @@ void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
     }
     case QueryAttribute::MemUtil: {
       auto info = device->get_mem_info();
-      if (info.status != NVML_SUCCESS) {
+      if (info.status != NVML_SUCCESS || info.total_bytes == 0) {
         LOG_DEBUG("Unable to get memutil");
         break;
       }
@@ -1221,8 +1291,9 @@ void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
       break;
     }
     case QueryAttribute::MemFreq: {
-      auto freq = device->get_mem_freq();
-      snprintf(output, max_output, "%u", freq);
+      if (auto value = query->numeric(device->get_mem_freq())) {
+        snprintf(output, max_output, "%u", *value);
+      }
       break;
     }
     case QueryAttribute::MemFreqMin: {
@@ -1273,13 +1344,15 @@ void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
       break;
     }
     case QueryAttribute::FanSpeed: {
-      auto speed = device->get_fan_speed();
-      snprintf(output, max_output, "%u", speed);
+      if (auto value = query->numeric(device->get_fan_speed())) {
+        snprintf(output, max_output, "%u", *value);
+      }
       break;
     }
     case QueryAttribute::FanLevel: {
-      auto level = device->get_fan_level();
-      snprintf(output, max_output, "%u", level);
+      if (auto value = query->numeric(device->get_fan_level())) {
+        snprintf(output, max_output, "%u", *value);
+      }
       break;
     }
     case QueryAttribute::PowerLimit: {
@@ -1295,19 +1368,15 @@ void print_nvml_value(text_object* obj, char* output, unsigned int max_output) {
       break;
     }
     case QueryAttribute::PowerInstant: {
-      auto power = device->get_power_instant();
-
-      // Convert to watts
-      float val = power / 1000.0f;
-      snprintf(output, max_output, "%.3f", val);
+      if (auto value = query->numeric(device->get_power_instant())) {
+        snprintf(output, max_output, "%.3f", *value / 1000.0f);
+      }
       break;
     }
     case QueryAttribute::PowerAvg: {
-      auto power = device->get_power_one_sec_avg();
-
-      // Convert to watts
-      float val = power / 1000.0f;
-      snprintf(output, max_output, "%.3f", val);
+      if (auto value = query->numeric(device->get_power_one_sec_avg())) {
+        snprintf(output, max_output, "%.3f", *value / 1000.0f);
+      }
       break;
     }
   }
@@ -1321,7 +1390,7 @@ static std::pair<bool, Device::MemInfo> nvidiagraph_check_mem_info(
   }
 
   auto info = device->get_mem_info();
-  if (info.status != NVML_SUCCESS) {
+  if (info.status != NVML_SUCCESS || info.total_bytes == 0) {
     LOG_DEBUG("Unable to graph {}", name);
     return {false, {}};
   }
@@ -1339,11 +1408,14 @@ static inline double calc_percent(double value, double min, double max) {
 
 double get_nvml_percent_value(text_object* obj) {
   auto query = static_cast<ParsedQuery*>(obj->data.opaque);
-  auto device = init.get_or_create_device(query->gpu_id);
-  if (!device) {
-    LOG_DEBUG("No NVIDIA GPU {} available", query->gpu_id);
-    return 0;
-  }
+  const auto unavailable = query->unavailable();
+  auto device = query->get_device();
+  if (!device) { return unavailable; }
+
+  const auto reading = [query, unavailable](auto value) {
+    const auto result = query->numeric(value);
+    return result ? static_cast<double>(*result) : unavailable;
+  };
 
   switch (query->attr) {
     case QueryAttribute::DriverVersion:
@@ -1361,52 +1433,52 @@ double get_nvml_percent_value(text_object* obj) {
     case QueryAttribute::FanSpeed:
     case QueryAttribute::PowerLimit:
       // These are rejected earlier in create_nvml_nvidiagraph_query
-      return 0;
+      return unavailable;
 
     case QueryAttribute::GPUTemp: {
       auto max_temp = device->get_gpu_slowdown_temp();
       if (!max_temp.is_supported) {
         LOG_DEBUG("Unable to graph gputemp");
-        return 0;
+        return unavailable;
       }
 
-      return calc_percent(device->get_gpu_temp(), max_temp.value);
+      return calc_percent(reading(device->get_gpu_temp()), max_temp.value);
     }
     case QueryAttribute::GPUFreq: {
       auto min_freq = device->get_gpu_freq_min_clock_mhz();
       auto max_freq = device->get_gpu_freq_max_clock_mhz();
       if (!min_freq.is_supported || !max_freq.is_supported) {
         LOG_DEBUG("Unable to graph gpufreqcur");
-        return 0;
+        return unavailable;
       }
 
-      return calc_percent(device->get_gpu_freq(), min_freq.value,
+      return calc_percent(reading(device->get_gpu_freq()), min_freq.value,
                           max_freq.value);
     }
     case QueryAttribute::GPUUtil: {
-      return device->get_gpu_util();
+      return reading(device->get_gpu_util());
     }
     case QueryAttribute::VideoDecUtil: {
-      return device->get_video_dec_util();
+      return reading(device->get_video_dec_util());
     }
     case QueryAttribute::VideoEncUtil: {
-      return device->get_video_enc_util();
+      return reading(device->get_video_enc_util());
     }
     case QueryAttribute::MemUsed: {
       auto [good, info] = nvidiagraph_check_mem_info(device, "memused");
-      if (!good) { return 0; }
+      if (!good) { return unavailable; }
 
       return calc_percent(info.used_bytes, info.total_bytes);
     }
     case QueryAttribute::MemFree: {
       auto [good, info] = nvidiagraph_check_mem_info(device, "memfree");
-      if (!good) { return 0; }
+      if (!good) { return unavailable; }
 
       return calc_percent(info.free_bytes, info.total_bytes);
     }
     case QueryAttribute::MemUtil: {
       auto [good, info] = nvidiagraph_check_mem_info(device, "memutil");
-      if (!good) { return 0; }
+      if (!good) { return unavailable; }
 
       return calc_percent(info.used_bytes, info.total_bytes);
     }
@@ -1415,37 +1487,38 @@ double get_nvml_percent_value(text_object* obj) {
       auto freq_max = device->get_mem_freq_max_clock_mhz();
       if (!freq_min.is_supported || !freq_max.is_supported) {
         LOG_DEBUG("Unable to graph memfreqcur");
-        return 0;
+        return unavailable;
       }
 
-      return calc_percent(device->get_mem_freq(), freq_min.value,
+      return calc_percent(reading(device->get_mem_freq()), freq_min.value,
                           freq_max.value);
     }
 
     case QueryAttribute::FanLevel: {
-      return device->get_fan_level();
+      return reading(device->get_fan_level());
     }
 
     case QueryAttribute::PowerInstant: {
       auto limit = device->get_power_limit();
       if (!limit.is_supported) {
         LOG_DEBUG("Unable to get powerinstant");
-        return 0;
+        return unavailable;
       }
 
-      return calc_percent(device->get_power_instant(), limit.value);
+      return calc_percent(reading(device->get_power_instant()), limit.value);
     }
     case QueryAttribute::PowerAvg: {
       auto limit = device->get_power_limit();
       if (!limit.is_supported) {
         LOG_DEBUG("Unable to get poweravg");
-        return 0;
+        return unavailable;
       }
 
-      return calc_percent(device->get_power_one_sec_avg(), limit.value);
+      return calc_percent(reading(device->get_power_one_sec_avg()),
+                          limit.value);
     }
   }
-  return 0;
+  return unavailable;
 }
 
 void free_nvml_query(text_object* obj) {

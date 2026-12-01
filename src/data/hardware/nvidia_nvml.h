@@ -32,16 +32,21 @@
 #include "../../content/specials.h"
 
 #include <cstdint>
+#include <iosfwd>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "nvml.h"
 
 void shutdown_nvml();
+void list_nvml_devices(std::ostream&);
 
 class Device {
  public:
   static std::unique_ptr<Device> create(unsigned int gpu_index);
+  static std::unique_ptr<Device> from_handle(nvmlDevice_t);
+  nvmlDevice_t handle() const { return device; }
   Device(nvmlDevice_t);
 
   ~Device();
@@ -54,27 +59,25 @@ class Device {
   };
   MemInfo get_mem_info() const;
 
-  int get_gpu_temp() const;
+  std::optional<int> get_gpu_temp() const;
 
-  unsigned int get_gpu_freq() const;
-  unsigned int get_mem_freq() const;
-  unsigned int get_sm_freq() const;
-  unsigned int get_video_freq() const;
-  unsigned int get_video_dec_util() const;
-  unsigned int get_video_enc_util() const;
+  std::optional<unsigned int> get_gpu_freq() const;
+  std::optional<unsigned int> get_mem_freq() const;
+  std::optional<unsigned int> get_video_dec_util() const;
+  std::optional<unsigned int> get_video_enc_util() const;
 
-  unsigned int get_pcie_throughput_tx() const;
-  unsigned int get_pcie_throughput_rx() const;
+  std::optional<unsigned int> get_pcie_throughput_tx() const;
+  std::optional<unsigned int> get_pcie_throughput_rx() const;
 
-  unsigned int get_gpu_util() const;
+  std::optional<unsigned int> get_gpu_util() const;
 
   nvmlPstates_t get_pstate() const;
 
-  unsigned int get_fan_speed() const;
-  unsigned int get_fan_level() const;
+  std::optional<unsigned int> get_fan_speed() const;
+  std::optional<unsigned int> get_fan_level() const;
 
-  unsigned int get_power_one_sec_avg() const;  // In milliwatts
-  unsigned int get_power_instant() const;      // In milliwatts
+  std::optional<unsigned int> get_power_one_sec_avg() const;  // In milliwatts
+  std::optional<unsigned int> get_power_instant() const;      // In milliwatts
 
   const char* get_architecture_name() const;
 
@@ -185,7 +188,7 @@ class Device {
   void query_mem_total();
   void query_num_fans();
 
-  unsigned int get_clock_freq(nvmlClockType_t, bool*) const;
+  std::optional<unsigned int> get_clock_freq(nvmlClockType_t, bool*) const;
 };
 
 enum class NVMLQueryType : uint8_t {

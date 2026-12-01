@@ -29,6 +29,7 @@
 #include "logging.h"
 
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -48,6 +49,7 @@
 #include "data/exec.h"
 #include "lua/lua-config.hh"
 #include "output/display-output.hh"
+#include "output/output-setting.hh"
 
 #ifdef BUILD_GUI
 #include "data/network/net_stat.h"
@@ -565,5 +567,100 @@ TEST_CASE("no_update preserves shared speedgraph scale", "[no_update][graph]") {
   CHECK(special_count == 0);
   CHECK(specials == nullptr);
   CHECK(maxspeedval == 16.0);
+}
+#endif
+
+#ifdef BUILD_GUI
+TEST_CASE("Unavailable graphics preserve neighboring graph history",
+          "[hardware_selectors][graph]") {
+  no_update_context context;
+  const bool graphical = GENERATE(true, false);
+  if (!graphical) {
+    context.output.is_graphical = false;
+    state->pushboolean(true);
+    out_to_stdout.lua_set(*state);
+  }
+  text_object root{}, sensor{}, control{};
+  root.next = &sensor;
+  sensor.next = &control;
+  const auto sample = [](text_object *obj) {
+    return *static_cast<double *>(obj->data.opaque);
+  };
+  double sensor_reading = 30.0;
+  double control_reading = 70.0;
+  sensor.data.opaque = &sensor_reading;
+  control.data.opaque = &control_reading;
+
+  const auto kind =
+      GENERATE(text_node_t::BAR, text_node_t::GAUGE, text_node_t::GRAPH);
+  if (kind == text_node_t::BAR) {
+    scan_bar(&sensor, "2,8", 100.0);
+    sensor.callbacks.barval = sample;
+  } else if (kind == text_node_t::GAUGE) {
+    scan_gauge(&sensor, "2,8", 100.0);
+    sensor.callbacks.gaugeval = sample;
+  } else {
+    scan_graph(&sensor, "2,8", 100.0, FALSE);
+    sensor.callbacks.graphval = sample;
+  }
+  scan_graph(&control, "2,8", 100.0, FALSE);
+  control.callbacks.graphval = sample;
+  const auto free_special = [](text_object *obj) {
+    if (obj->callbacks.free) {
+      obj->callbacks.free(obj);
+    } else {
+      std::free(obj->special_data);
+    }
+  };
+  const std::unique_ptr<text_object, decltype(free_special)> sensor_cleanup(
+      &sensor, free_special);
+  const std::unique_ptr<text_object, decltype(free_special)> control_cleanup(
+      &control, free_special);
+
+  const auto render = [&] {
+    special_count = 0;
+    char buffer[128]{};
+    generate_text_internal(buffer, sizeof(buffer), root);
+    return std::string(buffer);
+  };
+  const int sensor_chars = kind == text_node_t::GAUGE ? 3 : 8;
+  const auto check_frame = [&](bool available) {
+    const auto frame = render();
+    if (graphical) {
+      CHECK(frame == std::string(2, SPECIAL_CHAR));
+    } else {
+      CHECK(frame.size() == 8 + (available ? sensor_chars : 0));
+      CHECK(frame.find(SPECIAL_CHAR) == std::string::npos);
+    }
+  };
+  check_frame(true);
+  const bool sensor_has_slot = graphical || kind == text_node_t::GRAPH;
+  REQUIRE(specials != nullptr);
+  const auto *history_slot = sensor_has_slot ? specials->next : specials;
+  REQUIRE(history_slot != nullptr);
+
+  sensor_reading = std::numeric_limits<double>::quiet_NaN();
+  control_reading = 60.0;
+  check_frame(false);
+  if (sensor_has_slot) { CHECK(specials->type == text_node_t::NONSPECIAL); }
+  CHECK(history_slot->graph_data[0] == 60.0);
+  CHECK(history_slot->graph_data[1] == 70.0);
+  if (kind == text_node_t::GRAPH) {
+    CHECK(specials->graph_data[0] == 30.0);
+    CHECK(specials->graph_data[1] == 0.0);
+  }
+
+  sensor_reading = 40.0;
+  control_reading = 50.0;
+  check_frame(true);
+  if (sensor_has_slot) { CHECK(specials->type == kind); }
+  CHECK(history_slot->graph_data[0] == 50.0);
+  CHECK(history_slot->graph_data[1] == 60.0);
+  CHECK(history_slot->graph_data[2] == 70.0);
+  if (kind == text_node_t::GRAPH) {
+    CHECK(specials->graph_data[0] == 40.0);
+    CHECK(specials->graph_data[1] == 30.0);
+    CHECK(specials->graph_data[2] == 0.0);
+  }
 }
 #endif
