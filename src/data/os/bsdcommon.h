@@ -35,8 +35,9 @@
 #include <sys/sysctl.h>
 #define BSD_COMMON_PROC_STRUCT struct kinfo_proc2
 #elif defined(__OpenBSD__)
+#include <sys/types.h>  // Required by <sys/sysctl.h>.
+
 #include <sys/sysctl.h>
-#include <sys/types.h>
 #define BSD_COMMON_PROC_STRUCT struct kinfo_proc
 #else
 #error Not supported BSD system
