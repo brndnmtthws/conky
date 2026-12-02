@@ -119,7 +119,12 @@ jobs:
     env:
       SCCACHE_KEY: sccache-linux-${{ matrix.os }}-${{ matrix.x11 }}-${{ matrix.wayland }}-${{ matrix.compiler }}
     steps:
+      - name: Refresh APT package indexes
+        timeout-minutes: 5
+        # Use the runner's APT retry settings so a stalled mirror can fail over promptly.
+        run: sudo apt-get -q -o Acquire::Languages=none update
       - name: Install dependencies
+        timeout-minutes: 10
         env:
           MATRIX_OS: ${{ matrix.os }}
           MATRIX_WAYLAND: ${{ matrix.wayland }}
@@ -140,8 +145,7 @@ jobs:
             extra_packages+=(gcc g++)
           fi
 
-          sudo apt-get -o Acquire::Retries=3 -qq update
-          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+          sudo apt-get install -yq --no-install-recommends \
             audacious-dev \
             cmake \
             gawk \
@@ -446,7 +450,11 @@ jobs:
     env:
       SCCACHE_KEY: sccache-appimage-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.mode }}
     steps:
+      - name: Refresh APT package indexes
+        timeout-minutes: 5
+        run: sudo apt-get -q -o Acquire::Languages=none update
       - name: Install dependencies
+        timeout-minutes: 10
         env:
           MATRIX_OS: ${{ matrix.os }}
         run: |
@@ -458,8 +466,7 @@ jobs:
             ubuntu-26.04) CLANG_VERSION=21; FUSE_PKG=libfuse2t64 ;;
             *) echo "No AppImage toolchain for $MATRIX_OS" >&2; exit 1 ;;
           esac
-          sudo apt-get -o Acquire::Retries=3 -qq update
-          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+          sudo apt-get install -yq --no-install-recommends \
             audacious-dev \
             "clang-${CLANG_VERSION}" \
             cmake \
