@@ -139,6 +139,10 @@ struct conky_x11_window {
   XserverRegion damage_scratch = 0;
 
   back_buffer_t back_buffer;
+#ifdef BUILD_XDBE
+  // Absent for inherited backgrounds; those must be cleared by the server.
+  std::optional<unsigned long> solid_background_pixel;
+#endif
   XftDraw *xftdraw;
 
   /// XInput2 extension opcode; 0 if unavailable.

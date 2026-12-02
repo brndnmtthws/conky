@@ -386,9 +386,31 @@ void deinit_x11() {
   }
 }
 
+static bool double_buffer_on_xwayland = false;
+
+static bool is_xwayland(Display *dpy) {
+  int opcode, event, error;
+  if (XQueryExtension(dpy, "XWAYLAND", &opcode, &event, &error)) {
+    return true;
+  }
+
+  // Older Xwayland releases use the ordinary X.Org vendor string and lack
+  // the extension. Match their virtual input devices, as xinput does.
+  int count = 0;
+  XDeviceInfo *devices = XListInputDevices(dpy, &count);
+  if (devices == nullptr) { return false; }
+  const bool found =
+      std::any_of(devices, devices + count, [](const XDeviceInfo &device) {
+        return device.name && std::strncmp(device.name, "xwayland-", 9) == 0;
+      });
+  XFreeDeviceList(devices);
+  return found;
+}
+
 bool x11_set_up_double_buffer(lua::state &l) {
   // double_buffer makes no sense when not drawing to a window
   if (!display || !window.window) { return false; }
+  double_buffer_on_xwayland = is_xwayland(display);
 
   if (window.back_buffer != None) {
 #ifdef BUILD_XDBE
@@ -578,12 +600,18 @@ void set_transparent_background(conky_x11_window *window) {
         "opacity={}",
         colour.red, colour.green, colour.blue, colour.alpha, xcolor,
         window->opacity);
+#ifdef BUILD_XDBE
+    window->solid_background_pixel = xcolor;
+#endif
     XSetWindowBackground(display, window->window, xcolor);
     return;
   }
 
   // pseudo transparency
   if (window->opacity == 0) {
+#ifdef BUILD_XDBE
+    window->solid_background_pixel.reset();
+#endif
     Window parent = win;
     unsigned int i;
 
@@ -604,6 +632,9 @@ void set_transparent_background(conky_x11_window *window) {
   // fill, ignoring the alpha channel.
   Colour colour = get_background_colour_preference(*state);
   unsigned long xcolor = colour.to_x11_color(display, screen, false, false);
+#ifdef BUILD_XDBE
+  window->solid_background_pixel = xcolor;
+#endif
   XSetWindowBackground(display, window->window, xcolor);
 }
 #endif /* OWN_WINDOW */
@@ -1981,29 +2012,46 @@ void swap_x11_buffers() {
 #if defined(BUILD_XSHAPE) && defined(OWN_WINDOW)
   update_input_shape_from_alpha();
 #endif /* BUILD_XSHAPE */
-#ifdef BUILD_XDBE
-  if (use_double_buffer.get(*state)) {
-    XdbeSwapInfo swap;
+  if (!use_double_buffer.get(*state)) { return; }
 
-    swap.swap_window = window.window;
-    swap.swap_action = XdbeBackground;
-    XdbeSwapBuffers(display, &swap, 1);
-  }
-#else  /* BUILD_XDBE */
-  if (use_double_buffer.get(*state)) {
-    XCopyArea(display, window.back_buffer, window.window, window.gc, 0, 0,
-              window.geometry.width(), window.geometry.height(), 0, 0);
-    Colour c = get_background_colour_preference(*state);
-    unsigned long bg =
-        window.color_depth == argb8888_color_depth
-            ? c.to_x11_color(display, screen, window.opacity < 0xff, true)
-            : c.to_x11_color(display, screen, false, false);
-    XSetForeground(display, window.gc, bg);
-    XFillRectangle(display, window.drawable, window.gc, 0, 0,
+#ifdef BUILD_XDBE
+  XdbeSwapInfo swap{window.window, XdbeBackground};
+  XdbeSwapBuffers(display, &swap, 1);
+  if (double_buffer_on_xwayland && window.owned &&
+      window.solid_background_pixel) {
+    // Some Xwayland setups leave pixels behind after XdbeBackground. Reset
+    // the whole back buffer so the next frame cannot blend with stale pixels.
+    // Keep server-side clearing for inherited/ParentRelative backgrounds.
+    XSetClipMask(display, window.gc, None);
+    XSetForeground(display, window.gc, *window.solid_background_pixel);
+    XFillRectangle(display, window.back_buffer, window.gc, 0, 0,
                    window.geometry.width(), window.geometry.height());
-    XFlush(display);
   }
+#else
+  if (double_buffer_on_xwayland) {
+    // The drawing GC may still be clipped to the repaint region. Xwayland
+    // needs a complete copy, including the pixels outside that region.
+    XSetClipMask(display, window.gc, None);
+  }
+  XCopyArea(display, window.back_buffer, window.window, window.gc, 0, 0,
+            window.geometry.width(), window.geometry.height(), 0, 0);
+  Colour c = get_background_colour_preference(*state);
+  unsigned long bg =
+      window.color_depth == argb8888_color_depth
+          ? c.to_x11_color(display, screen, window.opacity < 0xff, true)
+          : c.to_x11_color(display, screen, false, false);
+  XSetForeground(display, window.gc, bg);
+  XFillRectangle(display, window.back_buffer, window.gc, 0, 0,
+                 window.geometry.width(), window.geometry.height());
 #endif /* BUILD_XDBE */
+
+#ifdef BUILD_XDBE
+  // Submit the Xwayland present without a round trip. XSync would only
+  // fence X server processing, not the compositor's presentation.
+  if (double_buffer_on_xwayland) { XFlush(display); }
+#else
+  XFlush(display);
+#endif
 }
 
 void print_kdb_led(const int keybit, char *p, unsigned int p_max_size) {
