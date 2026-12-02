@@ -417,34 +417,6 @@ void set_config_settings(lua::state &l) {
   l.pop();
 }
 
-namespace {
-
-void validate_lua_scripts(lua::state &l) {
-  if (settings->find("lua_load") == settings->end()) { return; }
-  lua::stack_sentry restore(l);
-  l.checkstack(4);
-  l.getglobal("conky");
-  l.rawgetfield(-1, "config");
-  l.rawgetfield(-1, "lua_load");
-  if (l.type(-1) != lua::TSTRING) { return; }
-  std::string files = l.tostring(-1);
-  const bool semicolons = files.find(';') != std::string::npos;
-  for (char &ch : files) {
-    if (ch == ';' || (!semicolons && ch == ' ')) { ch = '\0'; }
-  }
-  for (const char *path = files.c_str(); path < files.c_str() + files.size();
-       path += strlen(path) + 1) {
-    if (*path == '\0') { continue; }
-    try {
-      l.loadfile(path);
-      l.pop();
-    } catch (const lua::exception &error) {
-      throw conky::error(fmt::format("lua_load '{}': {}", path, error.what()));
-    }
-  }
-}
-}  // namespace
-
 void validate_config_settings(lua::state &l) {
   get_next_seq_no();
   lua::stack_sentry restore(l);
@@ -477,7 +449,6 @@ void validate_config_settings(lua::state &l) {
     l.pop();
   }
   l.pop();
-  validate_lua_scripts(l);
 }
 
 void cleanup_config_settings(lua::state &l) {

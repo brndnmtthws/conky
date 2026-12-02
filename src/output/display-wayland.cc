@@ -1229,15 +1229,15 @@ static std::unique_ptr<wayland_connection> prepare_wayland(lua::state &config,
   // a layer surface, falling back to an xdg toplevel when the compositor lacks
   // wlr-layer-shell. own_window_hints that only a layer surface can satisfy
   // (below/above/sticky) also force the layer path.
-  window_type type = own_window_type.get(*state);
-  uint16_t hints = own_window_hints.get(*state);
+  window_type type = own_window_type.get(config);
+  uint16_t hints = own_window_hints.get(config);
   bool ordinary_role =
       type == window_type::NORMAL || type == window_type::UTILITY;
   bool force_layer_stacking = TEST_HINT(hints, window_hints::BELOW) ||
                               TEST_HINT(hints, window_hints::ABOVE);
   bool force_layer_sticky = TEST_HINT(hints, window_hints::STICKY);
   auto shell_policy = conky::choose_wayland_shell(
-      own_window.get(*state),
+      own_window.get(config),
       ordinary_role
           ? (type == window_type::NORMAL ? conky::wayland_window_role::NORMAL
                                          : conky::wayland_window_role::UTILITY)

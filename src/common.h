@@ -66,12 +66,14 @@ double get_realtime(void);
 std::size_t scan_cpu_index(const char *str);
 
 /// @brief Handles environment variable expansion in paths and canonicalization.
+/// Pass false to disallow shell command substitution during expansion.
 ///
 /// Examples:
 /// - `~/conky` -> `/home/conky_user/conky`
 /// - `$HOME/conky` -> `/home/conky_user/conky`
 /// - `$HOME/a/b/../c/../../conky` -> `/home/conky_user/conky`
-std::filesystem::path to_real_path(const std::string &source);
+std::filesystem::path to_real_path(const std::string &source,
+                                   bool allow_commands = true);
 FILE *open_file(const char *file, int *reported);
 int open_fifo(const char *file, int *reported);
 

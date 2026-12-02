@@ -63,6 +63,70 @@ class ConfigCheck(unittest.TestCase):
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIn("own_window_hints", invalid.stderr)
 
+    def test_lua_load_resolves_paths_without_executing_scripts(self):
+        root = Path(self.directory.name)
+        home = root / "home"
+        xdg = home / ".config" / "conky"
+        config_dir = root / "config"
+        modules = root / "modules"
+        for directory in (xdg, config_dir, modules):
+            directory.mkdir(parents=True)
+        self.path = config_dir / "conky.conf"
+        self.environment["HOME"] = str(home)
+        self.environment["LUA_PATH"] = str(modules / "?.lua")
+        for version in ("5_1", "5_2", "5_3", "5_4", "5_5"):
+            self.environment.pop(f"LUA_PATH_{version}", None)
+
+        marker = root / "script-ran"
+        scripts = (
+            (home / "home script.lua", "~/home script.lua"),
+            (xdg / "xdg.lua", "xdg.lua"),
+            (config_dir / "adjacent.lua", "adjacent.lua"),
+            (modules / "module.lua", "module.lua"),
+        )
+        for path, setting in scripts:
+            path.write_text(f"io.open([[{marker}]], 'w'):close()\n", encoding="utf-8")
+            with self.subTest(path=setting):
+                # Force the semicolon delimiter so a path may contain spaces.
+                source = config(f"output_backend='console', lua_load=[[{setting};]]", "plain")
+                result = self.check(source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(marker.exists(), "config check executed a Lua script")
+
+        # The same script set should execute when running Conky normally.
+        names = ";".join(setting for _, setting in scripts)
+        source = config(
+            f"output_backend='console', total_run_times=1, lua_load=[[{names}]]",
+            "plain",
+        )
+        self.path.write_text(source, encoding="utf-8")
+        runtime = subprocess.run(
+            [BINARY, "-c", str(self.path)],
+            cwd=root,
+            env=self.environment,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(runtime.returncode, 0, runtime.stderr)
+        self.assertNotIn("lua script", runtime.stderr)
+        self.assertNotIn("lua load error", runtime.stderr)
+        self.assertTrue(marker.exists(), "normal startup did not load scripts")
+
+        scripts[-1][0].write_text("local = invalid\n", encoding="utf-8")
+        invalid = self.check(config("output_backend='console', lua_load='module.lua'", "plain"))
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("lua_load 'module.lua'", invalid.stderr)
+        self.assertNotIn("script not found", invalid.stderr)
+
+    def test_lua_load_path_expansion_does_not_run_shell_commands(self):
+        marker = Path(self.directory.name) / "shell-ran"
+        invalid = self.check(config(
+            f"output_backend='console', lua_load=[[$(touch${{IFS}}{marker});]]", "plain"
+        ))
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertFalse(marker.exists(), "script path expansion ran a shell command")
+
     def test_invalid_settings_and_text_are_strict_only(self):
         for source in (
             config("output_backend = 'console', update_interval = 'bad'", "plain"),

@@ -187,6 +187,29 @@ def main(conky, sway, swaymsg):
                 conky_config.write_text(initial_config.replace("minimum_width=200", "minimum_width=320"))
                 widget.send_signal(signal.SIGUSR1)
                 first, _ = wait_frame(target, target, 1.5, first, min_width=320)
+                # The replacement must choose its own role in both
+                # directions, and hints alone can switch a normal window
+                # back to a layer surface.
+                offset = trace_path.stat().st_size
+                normal = initial_config.replace("own_window_type='panel'", "own_window_type='normal'")
+                conky_config.write_text(normal)
+                widget.send_signal(signal.SIGUSR1)
+
+                def rendered_toplevel():
+                    trace = trace_path.read_bytes()[offset:]
+                    role = trace.find(b".get_toplevel(")
+                    return role >= 0 and re.search(
+                        rb"wl_surface\s*[@#]\d+\.attach\(wl_buffer", trace[role:]
+                    )
+
+                wait_for(widget, trace_path, rendered_toplevel, "no frame on the replacement xdg toplevel")
+                conky_config.write_text(
+                    normal.replace("own_window_type='normal'", "own_window_type='normal', own_window_hints='below'")
+                    .replace("minimum_width=200", "minimum_width=320")
+                )
+                widget.send_signal(signal.SIGUSR1)
+                first, _ = wait_frame(target, target, 1.5, first, min_width=320)
+
                 assert ipc("output", target, "disable")[0]["success"]
                 second, _ = wait_frame(None, fallback, 1, first)
                 assert ipc("output", target, "enable")[0]["success"]
