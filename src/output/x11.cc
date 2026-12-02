@@ -840,7 +840,9 @@ void x11_init_window(lua::state &l) {
         window.opacity = 0xff;
       }
     } else {
-      int flags = CWOverrideRedirect | CWBackingStore;
+      // Keep the existing pixels anchored while a resize is in flight.
+      // The redraw fills newly exposed space once the new frame is ready.
+      int flags = CWOverrideRedirect | CWBackingStore | CWBitGravity;
       window.color_depth = CopyFromParent;
 
       uint8_t background_alpha = get_background_alpha_preference(l);
@@ -887,6 +889,7 @@ void x11_init_window(lua::state &l) {
          * No WM hints or button processing needed. */
         XSetWindowAttributes attrs = {
             .background_pixmap = ParentRelative,
+            .bit_gravity = NorthWestGravity,
             .backing_store = Always,
             .event_mask = StructureNotifyMask | ExposureMask,
             .override_redirect = True,
@@ -914,6 +917,7 @@ void x11_init_window(lua::state &l) {
          * Process hints and buttons. */
         XSetWindowAttributes attrs = {
             .background_pixmap = ParentRelative,
+            .bit_gravity = NorthWestGravity,
             .backing_store = Always,
             .event_mask = StructureNotifyMask | ExposureMask | ButtonPressMask |
                           ButtonReleaseMask,

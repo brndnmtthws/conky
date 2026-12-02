@@ -389,10 +389,9 @@ bool display_output_x11::main_loop_wait(double t) {
           }
         }
         set_transparent_background(&window);
-#ifdef BUILD_XDBE
-        /* swap buffers */
-        swap_x11_buffers();
-#else
+        // draw_stuff() already presented a frame and cleared the XDBE
+        // back buffer. The repaint below will draw and present the next one.
+#ifndef BUILD_XDBE
         if (use_double_buffer.get(*state)) {
           XFreePixmap(display, window.back_buffer);
           unsigned int depth = window.color_depth != 0
