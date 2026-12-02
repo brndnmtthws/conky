@@ -64,7 +64,8 @@ def main(conky, probe, xrandr):
     try:
         monitors = randr("--listactivemonitors")
         index = re.search(rf"^\s*(\d+):.*\s{output}$", monitors, re.M)
-        if index is None or fallback not in monitors:
+        fallback_index = re.search(rf"^\s*(\d+):.*\s{fallback}$", monitors, re.M)
+        if index is None or fallback_index is None:
             return 77
 
         with tempfile.TemporaryDirectory(prefix="conky-x11-topology-") as directory:
@@ -76,11 +77,14 @@ def main(conky, probe, xrandr):
                 "font='fixed', border_inner_margin=0, border_outer_margin=0, "
                 "border_width=0, "
                 "disable_auto_reload=true, update_interval=4, minimum_width=160, "
-                f"xinerama_head={index[1]}}};\nconky.text = [[Monitor test]];\n"
+                f"xinerama_head={fallback_index[1]}}};\nconky.text = [[Monitor test]];\n"
             )
             log_path = Path(directory) / "conky.log"
             with log_path.open("w") as log:
-                proc = subprocess.Popen([conky, "-c", str(config)], env=env, stdout=log, stderr=log)
+                proc = subprocess.Popen(
+                    [conky, "-c", str(config), "--xinerama-head", index[1]],
+                    env=env, stdout=log, stderr=log,
+                )
                 try:
                     xid = wait_panel(proc, log_path, width)
                     randr("--fb", fb, "--output", output, "--off")

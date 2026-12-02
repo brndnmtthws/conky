@@ -123,6 +123,14 @@ file.
 
 :   Daemonize Conky, aka fork to background.
 
+**\--doctor**
+
+:   Report which display backends Conky would try at startup, then exit. If
+     Wayland is planned, query the compositor for advertised shell protocols.
+     Conky does not initialize a display backend or map widgets, but it does
+     execute top-level Lua in the configuration file. Use only a trusted
+     configuration. The report does not verify startup or window placement.
+
 **-D \| \--debug** 
 
 :   Increase debugging output, ie. -DD for more debugging.

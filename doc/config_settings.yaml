@@ -481,6 +481,9 @@ values:
       This replaces the deprecated `out_to_x`, `out_to_wayland`,
       `out_to_ncurses`, `out_to_http`, and `out_to_console` settings, which
       remain accepted for backwards compatibility.
+      Run `conky --doctor` with a trusted configuration to see which backends
+      Conky would try and which requested backends are missing from the build.
+      The report does not verify that a backend can initialize.
   - name: override_utf8_locale
     desc: Force UTF8. Requires [XFT](#use_xft).
   - name: overwrite_file

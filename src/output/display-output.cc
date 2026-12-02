@@ -26,6 +26,7 @@
 
 #include <config.h>
 
+#include <string>
 #include <vector>
 
 #include "../logging.h"
@@ -53,32 +54,44 @@ display_outputs_t &registered_outputs() {
 }
 
 extern std::set<output_t> resolved_outputs;
-std::set<output_t> parse_output_settings();
-
-void initialize_display_outputs() {
+void initialize_display_outputs(lua::state &state) {
   for (auto [t, out] : registered_outputs()) {
     LOG_DEBUG("found display output '{}'", out->name);
   }
 
-  auto selected_outputs = parse_output_settings();
+  auto plan = parse_output_settings(state);
   std::set<output_t> initialized_selection;
+  auto format_selection = [](const std::set<output_t> &outputs) {
+    std::string result;
+    for (auto output : outputs) {
+      if (!result.empty()) { result += ", "; }
+      result += fmt::format("{}", output);
+    }
+    return result.empty() ? std::string("none") : result;
+  };
+  LOG_INFO("display startup: {} selection; requested [{}], will try [{}]",
+           plan.explicit_selection ? "explicit" : "inferred or legacy",
+           format_selection(plan.requested), format_selection(plan.selected));
 
-  for (auto output_type : selected_outputs) {
+  for (auto output_type : plan.selected) {
     auto primary_it = registered_outputs().find(output_type);
-    if (primary_it == registered_outputs().end()) continue;
+    if (primary_it == registered_outputs().end()) {
+      LOG_WARNING("display backend '{}' was selected but is not registered",
+                  output_type);
+      continue;
+    }
     auto output = primary_it->second;
 
-    // Expose the output under initialization so global helpers called
-    // from initialize() (e.g. setup_fonts()/load_fonts() via
-    // X11_create_window()) resolve through display_outputs() instead of
-    // running against an empty active list. active_display_outputs is
-    // only populated at the end of this function.
+    // Keep the initializing output visible to helpers it calls.
     conky::current_display_outputs.push_back(output);
+
     bool initialized = output->initialize();
     conky::current_display_outputs.clear();
     if (initialized) {
       LOG_DEBUG("initialized display output '{}'", output->name);
       initialized_selection.insert(output_type);
+    } else {
+      LOG_WARNING("display backend '{}' failed to initialize", output->name);
     }
   }
 

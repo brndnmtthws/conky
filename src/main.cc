@@ -29,6 +29,8 @@
 #include <getopt.h>
 #include <cstdio>
 #include <iostream>
+#include <optional>
+#include <string>
 
 #include "build.h"
 #include "config.h"
@@ -36,6 +38,15 @@
 #include "logging.h"
 #include "lua/lua-config.hh"
 #include "output/display-output.hh"
+#include "output/output-setting.hh"
+#if defined(BUILD_X11) || defined(BUILD_WAYLAND)
+#include "output/gui.h"
+#endif
+#ifdef BUILD_WAYLAND
+#include "output/wayland-display.hh"
+#include "output/wayland-shell-policy.hh"
+#endif
+#include "system-details.hh"
 
 #ifdef BUILD_X11
 #include "output/x11.h"
@@ -275,6 +286,8 @@ static void print_help(const char *prog_name) {
 #endif
          "   -d, --daemonize           daemonize, fork to background\n"
          "   -h, --help                help\n"
+         "   --doctor                 report planned display backends and "
+         "Wayland shell protocols\n"
 #if defined(BUILD_X11) || defined(BUILD_WAYLAND)
          "   -X, --display=DISPLAY     display to use (X11 display or Wayland "
          "output)\n"
@@ -321,6 +334,286 @@ void clean_up(void);             // defined in conky.cc
 void handle_terminate();         // defined in conky.cc
 void populate_system_details();  // defined in system-details.cc
 
+static const char *backend_name(conky::output_t output) {
+  switch (output) {
+    case conky::output_t::WAYLAND:
+      return "wayland";
+    case conky::output_t::X11:
+      return "x11";
+    case conky::output_t::NCURSES:
+      return "ncurses";
+    case conky::output_t::HTTP:
+      return "http";
+    case conky::output_t::FILE:
+      return "file";
+    case conky::output_t::CONSOLE:
+      return "console";
+    case conky::output_t::OUTPUT_COUNT:
+      return "unknown";
+  }
+  return "unknown";
+}
+
+static void print_backends(const char *key,
+                           const std::set<conky::output_t> &outputs) {
+  std::cout << key << '=';
+  if (outputs.empty()) {
+    std::cout << "none";
+  } else {
+    bool first = true;
+    for (auto output : outputs) {
+      if (!first) { std::cout << ','; }
+      first = false;
+      std::cout << backend_name(output);
+    }
+  }
+  std::cout << '\n';
+}
+#ifdef BUILD_WAYLAND
+template <typename T, typename Traits = conky::lua_traits<T>>
+bool validate_raw_setting(lua::state &l, const char *name) {
+  lua::stack_sentry sentry(l);
+  l.getglobal("conky");
+  l.getfield(-1, "config");
+  l.getfield(-1, name);
+  if (l.isnil(-1)) { return true; }
+  if (l.type(-1) != Traits::type) {
+    LOG_ERROR("invalid value for setting '{}'; expected '{}'", name,
+              l.type_name(Traits::type));
+    return false;
+  }
+  return Traits::convert(l, -1, name).second;
+}
+static bool validate_wayland_doctor_settings(lua::state &l) {
+  bool valid = true;
+  valid = validate_raw_setting<std::string>(l, "display") && valid;
+  valid = validate_raw_setting<bool>(l, "own_window") && valid;
+  valid = validate_raw_setting<window_type>(l, "own_window_type") && valid;
+  valid = validate_raw_setting<uint16_t, window_hints_traits>(
+              l, "own_window_hints") &&
+          valid;
+  valid = validate_raw_setting<alignment>(l, "alignment") && valid;
+  valid = validate_raw_setting<int>(l, "gap_x") && valid;
+  valid = validate_raw_setting<int>(l, "gap_y") && valid;
+  return valid;
+}
+#endif  // BUILD_WAYLAND
+static bool validate_doctor_config_table(lua::state &l) {
+  lua::stack_sentry sentry(l);
+  l.getglobal("conky");
+  if (l.type(-1) != lua::TTABLE) {
+    LOG_ERROR("missing or invalid `conky` table");
+    return false;
+  }
+  l.getfield(-1, "config");
+  if (l.type(-1) != lua::TTABLE) {
+    LOG_ERROR("missing or invalid `conky.config` table");
+    return false;
+  }
+  return true;
+}
+
+static int print_display_doctor(
+    const std::optional<std::string> &display, bool own_window_override,
+    const std::optional<std::string> &alignment,
+    const std::optional<std::string> &gap_x_override,
+    const std::optional<std::string> &gap_y_override) {
+  state = std::make_unique<lua::state>();
+  conky::export_symbols(*state);
+  prepare_display_doctor_config();
+  if (!validate_doctor_config_table(*state) ||
+      !conky::validate_output_selection_settings(*state)) {
+    return EXIT_FAILURE;
+  }
+#if defined(BUILD_X11) || defined(BUILD_WAYLAND)
+  if (display.has_value()) {
+    state->pushstring(display->c_str());
+    display_name.lua_set(*state);
+  }
+#endif
+#ifdef BUILD_X11
+  if (alignment.has_value()) {
+    state->pushstring(alignment->c_str());
+    text_alignment.lua_set(*state);
+  }
+  if (gap_x_override.has_value()) {
+    state->pushinteger(
+        parse_integer_option(gap_x_override->c_str(), "X-position"));
+    gap_x.lua_set(*state);
+  }
+  if (gap_y_override.has_value()) {
+    state->pushinteger(
+        parse_integer_option(gap_y_override->c_str(), "Y-position"));
+    gap_y.lua_set(*state);
+  }
+#endif
+#if defined(OWN_WINDOW) || defined(BUILD_WAYLAND)
+  if (own_window_override) {
+    state->pushboolean(true);
+    own_window.lua_set(*state);
+  }
+#endif
+
+  auto plan = conky::parse_output_settings(*state);
+#ifdef BUILD_WAYLAND
+  if (plan.selected.contains(conky::output_t::WAYLAND) &&
+      !validate_wayland_doctor_settings(*state)) {
+    return EXIT_FAILURE;
+  }
+#endif
+  const char *session = "unknown";
+  switch (user_system()->session) {
+    case conky::info::display_session::x11:
+      session = "x11";
+      break;
+    case conky::info::display_session::wayland:
+      session = "wayland";
+      break;
+    case conky::info::display_session::unknown:
+      break;
+  }
+  std::cout << "Conky display doctor\n"
+            << "session=" << session << '\n'
+#ifdef BUILD_X11
+            << "build.x11=available\n"
+#else
+            << "build.x11=unavailable\n"
+#endif
+#ifdef BUILD_WAYLAND
+            << "build.wayland=available\n"
+#else
+            << "build.wayland=unavailable\n"
+#endif
+            << "config=" << current_config.string() << '\n'
+            << "config_evaluation=top-level Lua in the trusted config runs; "
+               "setting initializers, lua_load, and Conky hooks are skipped\n"
+            << "selection_origin="
+            << (plan.explicit_selection ? "explicit output_backend"
+                : plan.session_inferred ? "session inference"
+                                        : "legacy/ambient/default")
+            << '\n';
+  print_backends("requested_backend", plan.requested);
+  print_backends("candidate_backends", plan.candidates);
+  print_backends("planned_backends", plan.selected);
+  print_backends("filtered_unbuilt", plan.omitted_unbuilt);
+  print_backends("filtered_primary", plan.filtered_primary);
+  std::cout << "backend_initialization=not-run; no Conky widgets mapped\n";
+#ifdef BUILD_WAYLAND
+  if (plan.selected.contains(conky::output_t::WAYLAND)) {
+    auto display_value = display_name.get(*state);
+    auto probe = conky::probe_wayland_capabilities(display_value);
+    std::cout << "wayland_probe=" << (probe.complete ? "complete" : "failed")
+              << '\n';
+    if (!probe.error.empty()) {
+      std::cout << "wayland_probe_error=" << probe.error << '\n';
+    }
+    if (probe.complete) {
+      std::cout << "wayland.xdg_shell=" << (probe.xdg_shell ? "yes" : "no")
+                << '\n'
+                << "wayland.layer_shell=" << (probe.layer_shell ? "yes" : "no")
+                << '\n';
+      auto type = own_window_type.get(*state);
+      auto hints = own_window_hints.get(*state);
+      bool ordinary_role =
+          type == window_type::NORMAL || type == window_type::UTILITY;
+      auto policy = conky::choose_wayland_shell(
+          own_window.get(*state),
+          ordinary_role ? (type == window_type::NORMAL
+                               ? conky::wayland_window_role::NORMAL
+                               : conky::wayland_window_role::UTILITY)
+                        : conky::wayland_window_role::POSITIONED,
+          TEST_HINT(hints, window_hints::BELOW) ||
+              TEST_HINT(hints, window_hints::ABOVE),
+          TEST_HINT(hints, window_hints::STICKY), probe.layer_shell,
+          probe.xdg_shell);
+      const char *shell =
+          policy.shell == conky::wayland_shell::LAYER ? "layer-shell"
+          : policy.shell == conky::wayland_shell::XDG ? "xdg-shell"
+                                                      : "unavailable";
+      std::cout << "wayland.planned_shell=" << shell << '\n';
+      if (policy.shell == conky::wayland_shell::XDG) {
+        std::string limitations =
+            "xdg-shell placement is chosen by the compositor, not Conky";
+        auto add_limitation = [&limitations](const char *text) {
+          limitations += "; ";
+          limitations += text;
+        };
+        if (!ordinary_role) {
+          add_limitation(
+              "requested desktop/dock/panel placement is unavailable");
+        }
+        if (TEST_HINT(hints, window_hints::BELOW) ||
+            TEST_HINT(hints, window_hints::ABOVE) ||
+            TEST_HINT(hints, window_hints::STICKY)) {
+          add_limitation(
+              "Conky cannot apply the requested stacking or sticky hints with "
+              "xdg-shell");
+        }
+        if (TEST_HINT(hints, window_hints::SKIP_TASKBAR) ||
+            TEST_HINT(hints, window_hints::SKIP_PAGER)) {
+          add_limitation("requested taskbar/pager exclusions are unavailable");
+        }
+        if (type == window_type::DOCK || type == window_type::PANEL) {
+          add_limitation(
+              "requested exclusive work-area reservation is unavailable");
+        }
+        if (!conky::parse_wayland_display(display_value)
+                 .output_selector.empty()) {
+          add_limitation("requested monitor targeting is unavailable");
+        }
+        std::cout << "wayland.limits=" << limitations << '\n';
+      } else if (policy.shell == conky::wayland_shell::LAYER) {
+        std::cout << "wayland.positioning=layer-shell anchors; alignment="
+#if defined(BUILD_X11) || defined(BUILD_WAYLAND)
+                  << (text_alignment.is_set(*state) ? "explicit" : "default")
+                  << ",gap_x=" << gap_x.get(*state)
+                  << ",gap_y=" << gap_y.get(*state)
+#else
+                  << "configured"
+#endif
+                  << "; compositor placement policy unverified\n"
+                  << "wayland.stacking="
+                  << (TEST_HINT(hints, window_hints::ABOVE)    ? "above"
+                      : TEST_HINT(hints, window_hints::BELOW)  ? "below"
+                      : TEST_HINT(hints, window_hints::STICKY) ? "sticky"
+                                                               : "role default")
+                  << '\n'
+                  << "wayland.reservation="
+                  << (type == window_type::DOCK || type == window_type::PANEL
+                          ? "requested for dock/panel; compositor behavior "
+                            "unverified"
+                          : "not requested by this window type")
+                  << '\n';
+      } else if (probe.layer_shell) {
+        std::cout << "wayland.limits=the configured toplevel role requires "
+                     "xdg-shell, which the compositor did not advertise\n";
+      } else {
+        std::cout << "wayland.limits=the compositor did not advertise "
+                     "xdg-shell or wlr-layer-shell; Wayland cannot start\n";
+      }
+      auto target = conky::parse_wayland_display(display_value).output_selector;
+      std::cout << "wayland.monitor_target="
+                << (target.empty() ? "compositor default"
+                    : policy.shell == conky::wayland_shell::XDG
+                        ? "requested; xdg-shell cannot target a specific "
+                          "output"
+                    : policy.shell == conky::wayland_shell::LAYER
+                        ? "requested; output match not probed"
+                        : "requested; no compatible shell")
+                << '\n';
+    }
+  } else if (plan.omitted_unbuilt.contains(conky::output_t::WAYLAND)) {
+    std::cout << "wayland_probe=not-run (Wayland backend is not built)\n";
+  } else {
+    std::cout << "wayland_probe=not-requested\n";
+  }
+#else
+  std::cout << "wayland_probe=not-built\n";
+#endif
+  std::cout << "xwayland=not-probed\n";
+  return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv) {
   conky::log::init_logger();
   std::set_terminate(&handle_terminate);
@@ -336,8 +629,14 @@ int main(int argc, char **argv) {
   argv_copy = argv;
   g_sigterm_pending = 0;
   g_sighup_pending = 0;
+  bool doctor_mode = false;
   g_sigusr2_pending = 0;
 
+  std::optional<std::string> doctor_display;
+  bool doctor_own_window = false;
+  std::optional<std::string> doctor_alignment;
+  std::optional<std::string> doctor_gap_x;
+  std::optional<std::string> doctor_gap_y;
   bool unique_process = false;
 
 #ifdef BUILD_CURL
@@ -406,6 +705,27 @@ int main(int argc, char **argv) {
         std::cout << defconfig;
         return 0;
 #endif
+#if defined(BUILD_X11) || defined(BUILD_WAYLAND)
+      case 'X':
+        doctor_display = optarg;
+        break;
+#endif
+#ifdef OWN_WINDOW
+      case 'o':
+        doctor_own_window = true;
+        break;
+#endif
+#ifdef BUILD_X11
+      case 'a':
+        doctor_alignment = optarg;
+        break;
+      case 'x':
+        doctor_gap_x = optarg;
+        break;
+      case 'y':
+        doctor_gap_y = optarg;
+        break;
+#endif
 #ifdef BUILD_X11
       case 'w':
         window.window = strtol(optarg, nullptr, 0);
@@ -418,6 +738,9 @@ int main(int argc, char **argv) {
         unique_process = true;
         break;
 #endif /* Linux || FreeBSD || Haiku || NetBSD || OpenBSD */
+      case option_doctor:
+        doctor_mode = true;
+        break;
       case '?':
         if (optopt != 0) {
           LOG_ERROR("unknown option: '-{}'; try --help",
@@ -426,6 +749,15 @@ int main(int argc, char **argv) {
           LOG_ERROR("unknown option: '{}'; try --help", argv[optind - 1]);
         }
         return EXIT_FAILURE;
+    }
+  }
+  if (doctor_mode) {
+    try {
+      return print_display_doctor(doctor_display, doctor_own_window,
+                                  doctor_alignment, doctor_gap_x, doctor_gap_y);
+    } catch (const std::exception &e) {
+      std::cerr << PACKAGE_NAME " --doctor: " << e.what() << '\n';
+      return EXIT_FAILURE;
     }
   }
 

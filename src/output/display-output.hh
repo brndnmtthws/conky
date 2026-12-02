@@ -38,7 +38,7 @@ typedef struct _cairo_surface cairo_surface_t;
 
 namespace conky {
 
-void initialize_display_outputs();
+void initialize_display_outputs(lua::state &state);
 
 bool shutdown_display_outputs();
 
@@ -153,7 +153,7 @@ class display_output_base {
   /// Composite queued images behind text using this output's coordinates.
   virtual void draw_images() {}
 
-  friend void conky::initialize_display_outputs();
+  friend void conky::initialize_display_outputs(lua::state &state);
   friend bool conky::shutdown_display_outputs();
 };
 

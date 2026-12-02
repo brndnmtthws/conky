@@ -40,6 +40,11 @@ catch_discover_tests(test-conky)
 
 if(Python3_Interpreter_FOUND)
   add_dependencies(test-conky conky)
+  add_test(NAME display_doctor
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-display-doctor.py $<TARGET_FILE:conky>)
+  set_tests_properties(display_doctor PROPERTIES
+    TIMEOUT 15 LABELS "integration;display")
   add_test(NAME device_discovery
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test-device-discovery.py $<TARGET_FILE:conky>

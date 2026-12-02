@@ -118,6 +118,17 @@ def main(conky, sway, swaymsg):
                 f"display='{target}'}};\n"
                 "conky.text = [[One-shot text]];\n"
             )
+            doctor = subprocess.run(
+                [conky, "--doctor", "-c", str(one_shot_config)],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            assert "wayland_probe=complete" in doctor.stdout, doctor
+            assert "wayland.planned_shell=layer-shell" in doctor.stdout, doctor
+            assert ".create_surface(" not in doctor.stderr, doctor.stderr
             one_shot = subprocess.run(
                 [conky, "-c", str(one_shot_config)],
                 env=env,

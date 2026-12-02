@@ -44,8 +44,6 @@
 #include "../lua/setting.hh"
 #include "../system-details.hh"
 
-extern std::unique_ptr<lua::state> state;  // declared in conky.cc
-
 using conky::output_t;
 
 template <>
@@ -295,23 +293,25 @@ void reduce_to_single_primary(std::set<output_t> &outputs,
 // Applies deprecated out_to_* hints: the GUI hints only fill a gap (never
 // overriding an explicit `output_backend`), while HTTP and console are
 // additive.
-void apply_legacy_hints(std::set<output_t> &outputs) {
-  if (out_to_wayland.get(*state) && has_no_primary(outputs)) {
+void apply_legacy_hints(std::set<output_t> &outputs, lua::state &l) {
+  if (out_to_wayland.get(l) && has_no_primary(outputs)) {
     outputs.insert(output_t::WAYLAND);
   }
-  if (out_to_ncurses.get(*state) && has_no_primary(outputs)) {
+  if (out_to_ncurses.get(l) && has_no_primary(outputs)) {
     outputs.insert(output_t::NCURSES);
   }
-  if (out_to_http.get(*state)) { outputs.insert(output_t::HTTP); }
-  if (out_to_stdout.get(*state)) { outputs.insert(output_t::CONSOLE); }
+  if (out_to_http.get(l)) { outputs.insert(output_t::HTTP); }
+  if (out_to_stdout.get(l)) { outputs.insert(output_t::CONSOLE); }
 }
 
 // Removes backends this build doesn't support, warning about each dropped one.
-void drop_unsupported(std::set<output_t> &outputs) {
-  std::set<std::string_view> dropped;
+std::set<output_t> drop_unsupported(std::set<output_t> &outputs) {
+  std::set<output_t> dropped;
+  std::set<std::string_view> names;
   for (const auto &backend : BACKENDS) {
     if (!backend.built && outputs.erase(backend.output) > 0) {
-      dropped.insert(backend.name);
+      dropped.insert(backend.output);
+      names.insert(backend.name);
     }
   }
   if (!dropped.empty()) {
@@ -319,25 +319,28 @@ void drop_unsupported(std::set<output_t> &outputs) {
         "you picked {0} backend(s) which will not be used because conky wasn't "
         "built to support it/them; you need to build and/or install a conky "
         "flavor that supports {0}",
-        join(dropped));
+        join(names));
   }
+  return dropped;
 }
 
 // Adds outputs implied by output-specific settings.
-void apply_from_ambient_settings(std::set<output_t> &outputs) {
-  if (overwrite_file.is_set(*state) || append_file.is_set(*state)) {
+void apply_from_ambient_settings(std::set<output_t> &outputs, lua::state &l) {
+  if (overwrite_file.is_set(l) || append_file.is_set(l)) {
     LOG_DEBUG("using file backend due to `overwrite_file`/`append_file`");
     outputs.insert(output_t::FILE);
   }
-  if (out_to_stderr.get(*state)) {
+  if (out_to_stderr.get(l)) {
     LOG_DEBUG("using console backend due to `out_to_stderr` setting");
     outputs.insert(output_t::CONSOLE);
   }
 }
 
 // When nothing has been selected yet, infers a default from the session,
-// finally falling back to console.
-void apply_fallback(std::set<output_t> &outputs, conky::info::system *system) {
+// finally falling back to console. Returns whether the session supplied a
+// graphical default.
+bool apply_fallback(std::set<output_t> &outputs, conky::info::system *system,
+                    std::set<output_t> &omitted_unbuilt, lua::state &l) {
 #ifdef BUILD_GUI
   if (outputs.empty()) {
     LOG_DEBUG("using system display session info to infer default backend...");
@@ -346,10 +349,11 @@ void apply_fallback(std::set<output_t> &outputs, conky::info::system *system) {
         if constexpr (BUILD_WAYLAND_V) {
           outputs.insert(output_t::WAYLAND);
         } else {
+          omitted_unbuilt.insert(output_t::WAYLAND);
           LOG_WARNING(
               "conky wasn't built with Wayland backend, consider using a "
               "different build/installation to use the Wayland backend");
-          if (BUILD_X11_V && out_to_x.get(*state)) {
+          if (BUILD_X11_V && out_to_x.get(l)) {
             LOG_INFO(
                 "using X11 backend via XWayland due to `out_to_x` setting");
             outputs.insert(output_t::X11);
@@ -363,6 +367,7 @@ void apply_fallback(std::set<output_t> &outputs, conky::info::system *system) {
           LOG_WARNING(
               "conky wasn't built with X11 backend, consider using a different "
               "build/installation to use the X11 backend");
+          omitted_unbuilt.insert(output_t::X11);
         }
         break;
       default:
@@ -380,7 +385,15 @@ void apply_fallback(std::set<output_t> &outputs, conky::info::system *system) {
           "using {} output as implicit default for your system due to your "
           "current session",
           *outputs.begin());
-      return;
+      return true;
+    }
+  }
+#else
+  if (outputs.empty()) {
+    if (system->session == conky::info::display_session::wayland) {
+      omitted_unbuilt.insert(output_t::WAYLAND);
+    } else if (system->session == conky::info::display_session::x11) {
+      omitted_unbuilt.insert(output_t::X11);
     }
   }
 #endif /* BUILD_GUI */
@@ -389,27 +402,77 @@ void apply_fallback(std::set<output_t> &outputs, conky::info::system *system) {
     LOG_DEBUG("using console output as the fallback");
     outputs.insert(output_t::CONSOLE);
   }
+  return false;
 }
 
 }  // namespace
 
 namespace conky {
+bool validate_output_selection_settings(lua::state &l) {
+  lua::stack_sentry sentry(l);
+  l.getglobal("conky");
+  l.getfield(-1, "config");
+  if (l.type(-1) != lua::TTABLE) {
+    LOG_ERROR("missing or invalid `conky.config` table");
+    return false;
+  }
+
+  bool valid = true;
+  constexpr std::string_view boolean_settings[] = {
+      "out_to_x",    "out_to_wayland", "out_to_ncurses",
+      "out_to_http", "out_to_console", "out_to_stderr"};
+  for (auto name : boolean_settings) {
+    l.getfield(-1, name.data());
+    if (!l.isnil(-1) && l.type(-1) != lua::TBOOLEAN) {
+      LOG_ERROR("invalid value for setting '{}'; expected true or false", name);
+      valid = false;
+    }
+    l.pop();
+  }
+
+  for (const char *name : {"overwrite_file", "append_file"}) {
+    l.getfield(-1, name);
+    if (!l.isnil(-1) && l.type(-1) != lua::TSTRING) {
+      LOG_ERROR("invalid value for setting '{}'; expected a string", name);
+      valid = false;
+    }
+    l.pop();
+  }
+
+  l.getfield(-1, "output_backend");
+  valid = parse_output_backends(l, -1, "output_backend").second && valid;
+  return valid;
+}
 
 std::set<output_t> resolved_outputs;
 
-std::set<output_t> parse_output_settings() {
-  std::set<output_t> result;
+output_selection_plan parse_output_settings(lua::state &l) {
+  output_selection_plan plan;
   conky::info::system *system = user_system();
 
-  std::set<output_t> requested = output_backend_setting.get(*state);
-  result.insert(requested.begin(), requested.end());
+  plan.requested = output_backend_setting.get(l);
+  plan.explicit_selection = output_backend_setting.is_set(l);
+  std::set<output_t> result = plan.requested;
 
   reduce_to_single_primary(result, system->session);
-  apply_legacy_hints(result);
-  drop_unsupported(result);
-  apply_from_ambient_settings(result);
-  apply_fallback(result, system);
-  return result;
+  for (auto output : plan.requested) {
+    if (result.contains(output)) { continue; }
+    if (is_built(output)) {
+      plan.filtered_primary.insert(output);
+    } else {
+      plan.omitted_unbuilt.insert(output);
+    }
+  }
+  apply_legacy_hints(result, l);
+  plan.candidates = plan.requested;
+  plan.candidates.insert(result.begin(), result.end());
+  plan.omitted_unbuilt.merge(drop_unsupported(result));
+  apply_from_ambient_settings(result, l);
+  plan.candidates.insert(result.begin(), result.end());
+  plan.session_inferred =
+      apply_fallback(result, system, plan.omitted_unbuilt, l);
+  plan.selected = std::move(result);
+  return plan;
 }
 
 // Resolves which output backends conky should drive, combining (in order) the
