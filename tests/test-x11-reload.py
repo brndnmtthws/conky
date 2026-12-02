@@ -222,32 +222,42 @@ class X11Reload(unittest.TestCase):
         )["windows"][0]
         xid = window["id"]
 
-        def check_panel(sample):
-            current = sample["windows"][0]
-            self.assertEqual(len(current["strut"]), 4)
-            self.assertEqual(len(current["strut_partial"]), 12)
-            self.assertEqual(current["strut_area"], [
-                current["root_x"], 0, current["width"],
-                current["root_y"] + current["height"],
-            ])
+        def has_panel_struts(current):
+            return (
+                len(current["strut"]) == 4
+                and len(current["strut_partial"]) == 12
+                and current["strut_area"] == [
+                    current["root_x"], 0, current["width"],
+                    current["root_y"] + current["height"],
+                ]
+            )
 
-        check_panel({"windows": [window]})
+        def wait_for_struts(predicate):
+            # Reload completion in Conky's log does not synchronize X11
+            # requests with the probe's connection.
+            def ready(sample):
+                self.assertEqual([w["id"] for w in sample["windows"]], [xid])
+                current = sample["windows"][0]
+                self.assertTrue(current["text"], "blank retained window")
+                return self.is_rendered(sample) and predicate(current)
+
+            return self.wait_for(ready)["windows"][0]
+
+        window = wait_for_struts(has_panel_struts)
         for kind in ("dock", "normal", "desktop"):
-            sample = self.reload(preserved_id=xid, own_window_type=kind)
-            current = sample["windows"][0]
-            for property_name in ("strut", "strut_partial", "strut_area"):
-                self.assertEqual(current[property_name], [], property_name)
-            sample = self.reload(preserved_id=xid, own_window_type="panel")
-            check_panel(sample)
+            self.reload(preserved_id=xid, own_window_type=kind)
+            wait_for_struts(lambda current: not any(
+                current[key] for key in ("strut", "strut_partial", "strut_area")
+            ))
+            self.reload(preserved_id=xid, own_window_type="panel")
+            wait_for_struts(has_panel_struts)
         self.reload(preserved_id=xid, gap_x=45, gap_y=40)
-        # Gaps are DPI-scaled. Wait for both coordinates to increase rather
-        # than assuming that a configured gap equals the server pixel offset.
-        sample = self.wait_for(lambda value: (
-            self.is_rendered(value)
-            and value["windows"][0]["root_x"] > window["root_x"]
-            and value["windows"][0]["root_y"] > window["root_y"]
+        # Gaps are DPI-scaled. Check the reservation against the moved window.
+        wait_for_struts(lambda current: (
+            current["root_x"] > window["root_x"]
+            and current["root_y"] > window["root_y"]
+            and has_panel_struts(current)
         ))
-        check_panel(sample)
 
     def test_own_to_root_removes_owned_window(self):
         self.start()
