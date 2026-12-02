@@ -124,7 +124,6 @@ jobs:
         # Use the runner's APT retry settings so a stalled mirror can fail over promptly.
         run: sudo apt-get -q -o Acquire::Languages=none update
       - name: Install dependencies
-        timeout-minutes: 10
         env:
           MATRIX_OS: ${{ matrix.os }}
           MATRIX_WAYLAND: ${{ matrix.wayland }}
@@ -147,10 +146,8 @@ jobs:
 
           sudo apt-get install -yq --no-install-recommends \
             audacious-dev \
-            cmake \
             gawk \
             gperf \
-            lcov \
             libaudclient-dev \
             libcairo2-dev \
             libpango1.0-dev \
@@ -454,7 +451,6 @@ jobs:
         timeout-minutes: 5
         run: sudo apt-get -q -o Acquire::Languages=none update
       - name: Install dependencies
-        timeout-minutes: 10
         env:
           MATRIX_OS: ${{ matrix.os }}
         run: |
@@ -469,11 +465,9 @@ jobs:
           sudo apt-get install -yq --no-install-recommends \
             audacious-dev \
             "clang-${CLANG_VERSION}" \
-            cmake \
             curl \
             gawk \
             gperf \
-            lcov \
             libaudclient-dev \
             libcairo2-dev \
             libcurl4-gnutls-dev \
