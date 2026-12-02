@@ -127,6 +127,9 @@ set(conky_sources
   data/hardware/cpu.h
   data/hardware/diskio.cc
   data/hardware/diskio.h
+  data/hardware/hwmon-devices.cc
+  data/hardware/hwmon-devices.hh
+  data/hardware/nvidia-selector.hh
   data/entropy.cc
   data/entropy.h
   data/exec.cc
@@ -436,6 +439,7 @@ if(BUILD_WAYLAND)
   endmacro()
   
   add_protocol(xdg-shell)
+  add_protocol(xdg-output v1)
   add_protocol(wlr-layer-shell v1)
   add_protocol(viewporter)
   # fractional-scale-v1 is vendored in wl_protocols/ (found first), so the build

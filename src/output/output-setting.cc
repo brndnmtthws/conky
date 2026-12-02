@@ -307,18 +307,14 @@ void apply_legacy_hints(std::set<output_t> &outputs, lua::state &l) {
 // Removes backends this build doesn't support, warning about each dropped one.
 std::set<output_t> drop_unsupported(std::set<output_t> &outputs) {
   std::set<output_t> dropped;
+  std::set<std::string_view> names;
   for (const auto &backend : BACKENDS) {
     if (!backend.built && outputs.erase(backend.output) > 0) {
       dropped.insert(backend.output);
+      names.insert(backend.name);
     }
   }
   if (!dropped.empty()) {
-    std::set<std::string_view> names;
-    for (auto output : dropped) {
-      for (const auto &backend : BACKENDS) {
-        if (backend.output == output) { names.insert(backend.name); }
-      }
-    }
     LOG_WARNING(
         "you picked {0} backend(s) which will not be used because conky wasn't "
         "built to support it/them; you need to build and/or install a conky "
@@ -392,6 +388,14 @@ bool apply_fallback(std::set<output_t> &outputs, conky::info::system *system,
       return true;
     }
   }
+#else
+  if (outputs.empty()) {
+    if (system->session == conky::info::display_session::wayland) {
+      omitted_unbuilt.insert(output_t::WAYLAND);
+    } else if (system->session == conky::info::display_session::x11) {
+      omitted_unbuilt.insert(output_t::X11);
+    }
+  }
 #endif /* BUILD_GUI */
 
   if (outputs.empty()) {
@@ -426,6 +430,15 @@ bool validate_output_selection_settings(lua::state &l) {
     l.pop();
   }
 
+  for (const char *name : {"overwrite_file", "append_file"}) {
+    l.getfield(-1, name);
+    if (!l.isnil(-1) && l.type(-1) != lua::TSTRING) {
+      LOG_ERROR("invalid value for setting '{}'; expected a string", name);
+      valid = false;
+    }
+    l.pop();
+  }
+
   l.getfield(-1, "output_backend");
   valid = parse_output_backends(l, -1, "output_backend").second && valid;
   return valid;
@@ -441,15 +454,21 @@ output_selection_plan parse_output_settings(lua::state &l) {
   plan.explicit_selection = output_backend_setting.is_set(l);
   std::set<output_t> result = plan.requested;
 
-  auto before_primary_reduction = result;
   reduce_to_single_primary(result, system->session);
-  for (auto output : before_primary_reduction) {
-    if (!result.contains(output)) { plan.filtered_primary.insert(output); }
+  for (auto output : plan.requested) {
+    if (result.contains(output)) { continue; }
+    if (is_built(output)) {
+      plan.filtered_primary.insert(output);
+    } else {
+      plan.omitted_unbuilt.insert(output);
+    }
   }
   apply_legacy_hints(result, l);
-  plan.candidates = result;
-  plan.omitted_unbuilt = drop_unsupported(result);
+  plan.candidates = plan.requested;
+  plan.candidates.insert(result.begin(), result.end());
+  plan.omitted_unbuilt.merge(drop_unsupported(result));
   apply_from_ambient_settings(result, l);
+  plan.candidates.insert(result.begin(), result.end());
   plan.session_inferred =
       apply_fallback(result, system, plan.omitted_unbuilt, l);
   plan.selected = std::move(result);

@@ -159,6 +159,10 @@ extern struct conky_x11_window window;
 
 void update_x11_resource_db(bool first_run = false);
 void update_x11_workarea();
+#ifdef HAVE_XRANDR
+bool x11_handle_topology_event(XEvent &event);
+conky::vec2i x11_keep_on_screen(const conky::rect<int> &geometry);
+#endif
 bool init_x11();
 void destroy_window(void);
 void create_gc(void);

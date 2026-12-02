@@ -204,3 +204,31 @@ TEST_CASE("wayland_shell_policy", "[wayland][display]") {
     CHECK(policy.requires_layer_shell);
   }
 }
+
+#ifdef BUILD_WAYLAND
+TEST_CASE("wayland_logical_output_bounds", "[wayland][display]") {
+  conky::wayland_output_geometry output{
+      .position = conky::vec2i(2560, 0),
+      .mode_pixels = conky::vec2i(3072, 1920),
+      .scale = 2,
+      .logical_position = std::nullopt,
+      .logical_size = std::nullopt,
+  };
+  auto bounds = output.bounds();
+  CHECK((bounds.pos() == conky::vec2i(2560, 0)));
+  CHECK((bounds.size() == conky::vec2i(1536, 960)));
+
+  // The compositor reports logical bounds independently of the buffer scale
+  // when this head moves to the left and uses 150% scaling.
+  output.logical_position = conky::vec2i(-2048, 240);
+  output.logical_size = conky::vec2i(2048, 1280);
+  bounds = output.bounds();
+  CHECK((bounds.pos() == conky::vec2i(-2048, 240)));
+  CHECK((bounds.size() == conky::vec2i(2048, 1280)));
+
+  output.logical_position.reset();
+  output.logical_size.reset();
+  output.swaps_axes = true;
+  CHECK((output.bounds().size() == conky::vec2i(960, 1536)));
+}
+#endif

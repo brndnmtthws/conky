@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Check that the configured lua_load script is not invoked by --doctor."""
+"""Check display-doctor diagnostics without initializing a display backend."""
 
+import os
 import pathlib
+import socket
 import subprocess
 import sys
 import tempfile
@@ -64,6 +66,33 @@ def main() -> int:
                 f"{invalid.stdout}\n{invalid.stderr}"
             )
 
+        invalid_file = directory / "invalid-file.conf"
+        invalid_file.write_text("conky = { config = { overwrite_file = 42 } }\n")
+        invalid = subprocess.run(
+            [str(conky), "--doctor", "--config", str(invalid_file)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        assert invalid.returncode != 0 and "overwrite_file" in invalid.stderr, invalid
+
+        backends = directory / "backends.conf"
+        backends.write_text("conky = { config = { output_backend = {'wayland', 'x11'} } }\n")
+        mixed = subprocess.run(
+            [str(conky), "--doctor", "--config", str(backends)],
+            env=dict(os.environ, XDG_SESSION_TYPE="wayland", WAYLAND_DISPLAY="/missing/conky/doctor"),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        fields = dict(line.split("=", 1) for line in mixed.stdout.splitlines() if "=" in line)
+        assert set(fields["candidate_backends"].split(",")) == {"wayland", "x11"}, mixed
+        for backend in ("wayland", "x11"):
+            if fields[f"build.{backend}"] == "unavailable":
+                assert backend in fields["filtered_unbuilt"].split(","), mixed
+                assert backend not in fields["filtered_primary"].split(","), mixed
+
         malformed_config = directory / "malformed.conf"
         malformed_config.write_text(
             "conky = { config = 'not a table', text = 'malformed config' }\n",
@@ -89,6 +118,22 @@ def main() -> int:
             )
 
         if "build.wayland=available" in result.stdout:
+            stalled_config = directory / "stalled-wayland.conf"
+            stalled_config.write_text("conky = { config = { output_backend = 'wayland' } }\n")
+            server, client = socket.socketpair()
+            with server, client:
+                stalled = subprocess.run(
+                    [str(conky), "--doctor", "--config", str(stalled_config)],
+                    env=dict(os.environ, WAYLAND_SOCKET=str(client.fileno())),
+                    pass_fds=(client.fileno(),),
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=True,
+                )
+            assert "wayland_probe=failed" in stalled.stdout, stalled
+            assert "Wayland registry probe timed out" in stalled.stdout, stalled
+
             invalid_wayland_config = directory / "invalid-wayland.conf"
             invalid_wayland_config.write_text(
                 "conky = { config = { output_backend = 'wayland', "

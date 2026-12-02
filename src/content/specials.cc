@@ -486,6 +486,21 @@ struct special_node *new_special(char *buf, text_node_t t) {
   return current;
 }
 
+#ifdef BUILD_GUI
+static void reserve_unavailable_special(char *buf, bool has_shell_history) {
+  auto *output = display_output();
+  const bool graphical = output != nullptr && output->graphical();
+  if (!graphical && !has_shell_history) { return; }
+
+  // The renderer walks marker slots in order, and graphs retain history in
+  // those slots between updates. Keep the slot without drawing or sampling.
+  // Shell graphs also use slots, but their markers are not rendered.
+  char discarded_marker[2];
+  new_special(graphical && !out_to_stdout.get(*state) ? buf : discarded_marker,
+              text_node_t::NONSPECIAL);
+}
+#endif /* BUILD_GUI */
+
 void new_gauge_in_shell(struct text_object *obj, char *p,
                         unsigned int p_max_size, double usage) {
   static const char *gaugevals[] = {"_. ", "\\. ", " | ", " ./", " ._"};
@@ -518,6 +533,13 @@ void new_gauge(struct text_object *obj, char *p, unsigned int p_max_size,
   auto *g = static_cast<struct gauge *>(obj->special_data);
 
   if ((p_max_size == 0) || (g == nullptr)) { return; }
+
+  if (!std::isfinite(usage)) {
+#ifdef BUILD_GUI
+    reserve_unavailable_special(p, false);
+#endif /* BUILD_GUI */
+    return;
+  }
 
   if ((g->flags & SF_SCALED) != 0) {
     g->scale = std::max(g->scale, usage);
@@ -650,6 +672,11 @@ void new_graph(struct text_object *obj, char *buf, int buf_max_size,
   auto *g = static_cast<struct graph *>(obj->special_data);
 
   if ((g == nullptr) || (buf_max_size == 0)) { return; }
+
+  if (!std::isfinite(val)) {
+    reserve_unavailable_special(buf, true);
+    return;
+  }
 
   s = new_special(buf, text_node_t::GRAPH);
 
@@ -842,6 +869,13 @@ void new_bar(struct text_object *obj, char *p, unsigned int p_max_size,
   auto *b = static_cast<struct bar *>(obj->special_data);
 
   if ((p_max_size == 0) || (b == nullptr)) { return; }
+
+  if (!std::isfinite(usage)) {
+#ifdef BUILD_GUI
+    reserve_unavailable_special(p, false);
+#endif /* BUILD_GUI */
+    return;
+  }
 
   if ((b->flags & SF_SCALED) != 0) {
     b->scale = std::max(b->scale, usage);

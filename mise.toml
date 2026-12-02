@@ -50,7 +50,7 @@ if [ "$missing" -ne 0 ]; then
 Install native dependencies, then rerun `mise run doctor`.
 
 macOS:
-  brew install curl freetype gettext gperf imlib2 lcov librsvg libxfixes libxft libxi libxinerama libxml2 lua pkg-config
+  brew install curl freetype gettext gperf imlib2 lcov librsvg libxfixes libxft libxi libxinerama libxml2 libxrandr lua pkg-config
 
 Debian/Ubuntu:
   See .github/workflows/build-and-test-linux.yaml for the full apt package list used by CI.

@@ -52,11 +52,16 @@
 #include "output/x11.h"
 #endif /* BUILD_X11 */
 
+#ifdef BUILD_NVIDIA_NVML
+#include "data/hardware/nvidia_nvml.h"
+#endif
+
 #ifdef BUILD_CURL
 #include "data/network/ccurl_thread.h"
 #endif /* BUILD_CURL */
 
 #if defined(__linux__)
+#include "data/hardware/hwmon-devices.hh"
 #include "data/os/linux.h"
 #endif /* Linux */
 
@@ -266,6 +271,7 @@ static void print_help(const char *prog_name) {
          "file.\n"
          "   -v, --version             version with build details\n"
          "   -V, --short-version       short version\n"
+         "       --list-devices        list hardware selectors and exit\n"
          "   -q, --quiet               quiet mode\n"
          "   -D, --debug               increase logging output, e.g. -DD for "
          "tracing messages\n"
@@ -578,11 +584,12 @@ static int print_display_doctor(
                             "unverified"
                           : "not requested by this window type")
                   << '\n';
+      } else if (probe.layer_shell) {
+        std::cout << "wayland.limits=the configured toplevel role requires "
+                     "xdg-shell, which the compositor did not advertise\n";
       } else {
-        std::cout
-            << "wayland.limits=the compositor did not advertise "
-               "xdg-shell nor wlr-layer-shell; Wayland startup would fail "
-               "while neither is advertised\n";
+        std::cout << "wayland.limits=the compositor did not advertise "
+                     "xdg-shell or wlr-layer-shell; Wayland cannot start\n";
       }
       auto target = conky::parse_wayland_display(display_value).output_selector;
       std::cout << "wayland.monitor_target="
@@ -592,7 +599,7 @@ static int print_display_doctor(
                           "output"
                     : policy.shell == conky::wayland_shell::LAYER
                         ? "requested; output match not probed"
-                        : "requested; shell protocols unavailable")
+                        : "requested; no compatible shell")
                 << '\n';
     }
   } else if (plan.omitted_unbuilt.contains(conky::output_t::WAYLAND)) {
@@ -669,6 +676,18 @@ int main(int argc, char **argv) {
       case 'V':
         print_short_version();
         return EXIT_SUCCESS;
+      case option_list_devices:
+#if !defined(__linux__) && !defined(BUILD_NVIDIA_NVML)
+        std::cout << "No hardware discovery providers in this build.\n";
+#endif
+#ifdef __linux__
+        conky::hwmon::list_devices(std::cout, {});
+#endif
+#ifdef BUILD_NVIDIA_NVML
+        list_nvml_devices(std::cout);
+        shutdown_nvml();
+#endif
+        return EXIT_SUCCESS;
       case 'c':
         current_config = optarg;
         break;
@@ -719,7 +738,7 @@ int main(int argc, char **argv) {
         unique_process = true;
         break;
 #endif /* Linux || FreeBSD || Haiku || NetBSD || OpenBSD */
-      case 0x100:
+      case option_doctor:
         doctor_mode = true;
         break;
       case '?':
