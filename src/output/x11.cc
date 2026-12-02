@@ -2028,9 +2028,9 @@ void swap_x11_buffers() {
                    window.geometry.width(), window.geometry.height());
   }
 #else
-  if (double_buffer_on_xwayland) {
-    // The drawing GC may still be clipped to the repaint region. Xwayland
-    // needs a complete copy, including the pixels outside that region.
+  if (double_buffer_on_xwayland && window.owned) {
+    // Present the whole owned window. On a shared drawable, keep the drawing
+    // clip so the copy cannot overwrite pixels outside Conky's repaint region.
     XSetClipMask(display, window.gc, None);
   }
   XCopyArea(display, window.back_buffer, window.window, window.gc, 0, 0,
