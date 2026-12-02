@@ -400,6 +400,8 @@ void setup_inotify();
 void initialisation(int argc, char **argv);
 void check_config(int argc, char **argv, bool syntax_only);
 void set_current_config();
+void prepare_display_doctor_config();
+int parse_integer_option(const char *value, const char *description);
 void main_loop();
 
 extern volatile sig_atomic_t g_sigterm_pending, g_sighup_pending,
@@ -411,6 +413,8 @@ extern int first_pass;
 extern int argc_copy;
 extern char **argv_copy;
 
+constexpr int option_doctor = 0x100;
+constexpr int option_list_devices = 0x102;
 extern const char *getopt_string;
 extern const struct option longopts[];
 inline constexpr int check_config_option = 0x101;

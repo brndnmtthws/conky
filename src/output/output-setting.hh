@@ -63,8 +63,6 @@ enum class output_t : uint32_t {
   OUTPUT_COUNT
 };
 
-using output_selection_plan = std::set<output_t>;
-output_selection_plan parse_output_settings(lua::state &config);
 void validate_output_settings(lua::state &config);
 
 /// Display output backend **selection** function.
@@ -76,9 +74,19 @@ void validate_output_settings(lua::state &config);
 ///   selects a backend that isn't compiled in, selection becomes ambiguous.
 /// - Secondary selection is based on deprecated `out_to_*` settings
 ///
-/// Result of this function is not fully reflective of the truth until backends
-/// get initialised.
-std::set<output_t> &output_backends();
+/// Result and provenance for backend selection before initialization.
+struct output_selection_plan {
+  std::set<output_t> requested;
+  std::set<output_t> candidates;
+  std::set<output_t> selected;
+  std::set<output_t> omitted_unbuilt;
+  std::set<output_t> filtered_primary;
+  bool explicit_selection = false;
+  bool session_inferred = false;
+};
+
+bool validate_output_selection_settings(lua::state &l);
+output_selection_plan parse_output_settings(lua::state &l);
 
 /// True if the output was enabled in settings.
 bool output_enabled(output_t output);

@@ -2099,7 +2099,18 @@ static void set_default_configurations() {
   info.users.number = 1;
 }
 
-enum class config_load { startup, candidate, syntax };
+int parse_integer_option(const char *value, const char *description) {
+  char *end = nullptr;
+  errno = 0;
+  long parsed = strtol(value, &end, 10);
+  if (errno == ERANGE || end == value || *end != '\0' || parsed < INT_MIN ||
+      parsed > INT_MAX) {
+    USER_ERR("'{}' is not a valid value for {}", value, description);
+  }
+  return static_cast<int>(parsed);
+}
+
+enum class config_load { startup, candidate, syntax, doctor };
 
 static std::string load_config_file(lua::state &l,
                                     config_load mode = config_load::startup) {
@@ -2138,6 +2149,7 @@ static std::string load_config_file(lua::state &l,
   }
   if (mode == config_load::syntax) { return {}; }
   l.call(0, 0);
+  if (mode == config_load::doctor) { return {}; }
 
   l.getglobal("conky");
   if (l.type(-1) != lua::TTABLE) {
@@ -2164,6 +2176,12 @@ static std::string load_config_file(lua::state &l,
   /* Remove \\-\n. */
   l.gsub(l.tocstring(-1), "\\\n", "");
   return l.tostring(-1);
+}
+
+void prepare_display_doctor_config() {
+  set_default_configurations();
+  set_current_config();
+  load_config_file(*state, config_load::doctor);
 }
 
 inline void reset_optind() {
@@ -2236,6 +2254,7 @@ const char *getopt_string =
 
 const struct option longopts[] = {
     {"help", 0, nullptr, 'h'},
+    {"list-devices", 0, nullptr, option_list_devices},
     {"version", 0, nullptr, 'v'},
     {"short-version", 0, nullptr, 'V'},
     {"quiet", 0, nullptr, 'q'},
@@ -2268,6 +2287,7 @@ const struct option longopts[] = {
     defined(__NetBSD__) || defined(__OpenBSD__)
     {"unique", 0, nullptr, 'U'},
 #endif /* Linux || FreeBSD || Haiku || NetBSD || OpenBSD */
+    {"doctor", 0, nullptr, option_doctor},
     {nullptr, 0, nullptr, 0}};
 
 void setup_inotify() {
@@ -2316,10 +2336,7 @@ static void apply_config_options(lua::state &config, std::string &text,
         text_alignment.lua_set(config);
         break;
       case 'm':
-        config.pushinteger(strtol(optarg, &conv_end, 10));
-        if (!valid_number()) {
-          USER_ERR("'{}' is not a valid xinerama-head index", optarg);
-        }
+        config.pushinteger(parse_integer_option(optarg, "xinerama-head index"));
         head_index.lua_set(config);
         break;
 
@@ -2357,18 +2374,12 @@ static void apply_config_options(lua::state &config, std::string &text,
         break;
 #ifdef BUILD_X11
       case 'x':
-        config.pushinteger(strtol(optarg, &conv_end, 10));
-        if (!valid_number()) {
-          USER_ERR("'{}' is not a valid value for the X-position", optarg);
-        }
+        config.pushinteger(parse_integer_option(optarg, "X-position"));
         gap_x.lua_set(config);
         break;
 
       case 'y':
-        config.pushinteger(strtol(optarg, &conv_end, 10));
-        if (!valid_number()) {
-          USER_ERR("'{}' is not a valid value for the Y-position", optarg);
-        }
+        config.pushinteger(parse_integer_option(optarg, "Y-position"));
         gap_y.lua_set(config);
         break;
 #endif /* BUILD_X11 */
@@ -2480,7 +2491,7 @@ static void activate_runtime(const std::string &text,
   if (replacement) {
     replacement->activate();
   } else {
-    conky::initialize_display_outputs();
+    conky::initialize_display_outputs(*state);
   }
 
   /* generate text and get initial size */

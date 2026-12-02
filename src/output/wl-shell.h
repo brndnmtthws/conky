@@ -73,7 +73,9 @@ class shell_surface {
  public:
   virtual ~shell_surface() = default;
   virtual bool valid() const = 0;
-  virtual bool configured() const = 0;
+
+  // A client may not attach its first buffer until configure is acknowledged.
+  bool configured() const { return m_configured; }
 
   /// @brief Push the desired logical surface size to the role.
   virtual void set_size(uint32_t width, uint32_t height) = 0;
@@ -97,6 +99,9 @@ class shell_surface {
 
   /// @brief Whether the role can reserve screen space (struts/anchoring).
   virtual bool supports_struts() const { return false; }
+
+ protected:
+  bool m_configured = false;
 };
 
 /// @brief Called when the compositor closes the shell surface (toplevel close
@@ -122,7 +127,6 @@ class layer_shell_surface final : public shell_surface {
   explicit layer_shell_surface(const params &p);
   ~layer_shell_surface() override;
   bool valid() const override { return m_layer_surface != nullptr; }
-  bool configured() const override { return m_configured; }
 
   void set_size(uint32_t width, uint32_t height) override;
   void reserve_space(screen_edge edge, int exclusive_zone, int margin_x,
@@ -138,7 +142,6 @@ class layer_shell_surface final : public shell_surface {
 
   zwlr_layer_surface_v1 *m_layer_surface = nullptr;
   close_shell_handler m_on_close = nullptr;
-  bool m_configured = false;
 };
 
 /// @brief xdg-shell role: a normal, compositor-managed toplevel window.
@@ -156,7 +159,6 @@ class xdg_shell_surface final : public shell_surface {
   explicit xdg_shell_surface(const params &p);
   ~xdg_shell_surface() override;
   bool valid() const override { return m_xdg_toplevel != nullptr; }
-  bool configured() const override { return m_configured; }
 
   void set_size(uint32_t width, uint32_t height) override;
 
@@ -173,7 +175,6 @@ class xdg_shell_surface final : public shell_surface {
   xdg_surface *m_xdg_surface = nullptr;
   xdg_toplevel *m_xdg_toplevel = nullptr;
   close_shell_handler m_on_close = nullptr;
-  bool m_configured = false;
 };
 
 /// @brief Constructs a shell role of type @p Shell from its `params`.

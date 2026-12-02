@@ -40,7 +40,7 @@ if(Python3_Interpreter_FOUND)
       $<TARGET_FILE:conky>)
   set_tests_properties(config_check PROPERTIES
     TIMEOUT 45 LABELS "integration;cli"
-    ENVIRONMENT "CONKY_TEST_GUI=$<BOOL:${BUILD_GUI}>")
+    ENVIRONMENT "CONKY_TEST_GUI=$<BOOL:${BUILD_GUI}>;CONKY_TEST_WINDOW_HINTS=$<OR:$<BOOL:${OWN_WINDOW}>,$<BOOL:${BUILD_WAYLAND}>>")
 endif()
 
 if(BUILD_X11 AND BUILD_XFT)
@@ -48,6 +48,20 @@ if(BUILD_X11 AND BUILD_XFT)
   target_link_libraries(test-conky PRIVATE ${X11_Xrender_LIB})
 endif()
 catch_discover_tests(test-conky)
+
+if(Python3_Interpreter_FOUND)
+  add_dependencies(test-conky conky)
+  add_test(NAME display_doctor
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-display-doctor.py $<TARGET_FILE:conky>)
+  set_tests_properties(display_doctor PROPERTIES
+    TIMEOUT 15 LABELS "integration;display")
+  add_test(NAME device_discovery
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-device-discovery.py $<TARGET_FILE:conky>
+      $<BOOL:${OS_LINUX}> $<BOOL:${BUILD_NVIDIA_NVML}>)
+  set_tests_properties(device_discovery PROPERTIES TIMEOUT 15 LABELS "integration")
+endif()
 
 if(BUILD_X11)
   # Catch2 discovers tests after configuration. Apply the display lock once
@@ -92,6 +106,18 @@ endforeach()
       set_tests_properties(x11_resize PROPERTIES
         TIMEOUT 45 SKIP_RETURN_CODE 77 LABELS "integration;x11"
         RESOURCE_LOCK x11_test_display)
+      if(HAVE_XRANDR)
+        find_program(XRANDR xrandr)
+        if(XRANDR)
+          add_test(NAME x11_topology
+            COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/test-x11-topology.py
+              $<TARGET_FILE:conky> $<TARGET_FILE:x11-test-probe> ${XRANDR})
+          set_tests_properties(x11_topology PROPERTIES
+            TIMEOUT 25 SKIP_RETURN_CODE 77 LABELS "integration;x11"
+            RESOURCE_LOCK x11_test_display)
+        endif()
+      endif()
       if(BUILD_XFT)
         add_test(NAME x11_reload_xft
           COMMAND ${Python3_EXECUTABLE}
@@ -109,6 +135,20 @@ endforeach()
           RESOURCE_LOCK x11_test_display ENVIRONMENT "CONKY_TEST_X11_XFT=1")
       endif()
     endif()
+  endif()
+endif()
+
+if(BUILD_WAYLAND AND Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL "3.10")
+  find_program(SWAY sway)
+  find_program(SWAYMSG swaymsg)
+  if(SWAY AND SWAYMSG)
+    add_dependencies(test-conky conky)
+    add_test(NAME wayland_topology
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test-wayland-topology.py
+        $<TARGET_FILE:conky> ${SWAY} ${SWAYMSG})
+    set_tests_properties(wayland_topology PROPERTIES
+      TIMEOUT 35 SKIP_RETURN_CODE 77 LABELS "integration;wayland")
   endif()
 endif()
 

@@ -68,6 +68,8 @@ enum class alignment : uint8_t {
 constexpr uint8_t operator*(alignment index) {
   return static_cast<uint8_t>(index);
 }
+template <>
+conky::lua_traits<alignment>::Map conky::lua_traits<alignment>::map;
 
 /// @brief Returns the horizontal axis alignment component of `alignment`.
 /// @param of 2D alignment to extract axis alignment from
@@ -127,8 +129,10 @@ enum class window_type : uint8_t {
 constexpr uint8_t operator*(window_type index) {
   return static_cast<uint8_t>(index);
 }
-
 #if defined(OWN_WINDOW) || defined(BUILD_WAYLAND)
+template <>
+conky::lua_traits<window_type>::Map conky::lua_traits<window_type>::map;
+
 /// @brief Hints are used to tell WM how it should treat a window.
 ///
 /// On X11 these map onto the [wm-spec `_NET_WM_STATE` property](

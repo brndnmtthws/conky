@@ -121,12 +121,18 @@ jobs:
     steps:
       - name: Install dependencies
         env:
+          MATRIX_OS: ${{ matrix.os }}
+          MATRIX_WAYLAND: ${{ matrix.wayland }}
           MATRIX_X11: ${{ matrix.x11 }}
           MATRIX_COMPILER: ${{ matrix.compiler }}
         run: |
           extra_packages=()
           if [[ "$MATRIX_X11" == ON ]]; then
-            extra_packages+=(xvfb xauth xfonts-base fonts-dejavu-core)
+            extra_packages+=(xvfb xauth x11-xserver-utils xfonts-base fonts-dejavu-core)
+          fi
+          if [[ "$MATRIX_OS" == ubuntu-24.04 && "$MATRIX_X11" == ON &&
+                "$MATRIX_WAYLAND" == ON && "$MATRIX_COMPILER" == gcc ]]; then
+            extra_packages+=(sway)
           fi
           if [[ "$MATRIX_COMPILER" == clang ]]; then
             extra_packages+=(clang libc++-dev libc++abi-dev)
@@ -170,6 +176,7 @@ jobs:
             libxft-dev \
             libxinerama-dev \
             libxml2-dev \
+            libxrandr-dev \
             libxmmsclient-dev \
             libxnvctrl-dev \
             ncurses-dev \
@@ -294,6 +301,7 @@ jobs:
             libxi              \
             libxinerama        \
             libxml2            \
+            libxrandr          \
             lua                \
             ninja              \
             pkg-config
@@ -488,6 +496,7 @@ jobs:
             libxft-dev \
             libxinerama-dev \
             libxml2-dev \
+            libxrandr-dev \
             libxmmsclient-dev \
             libxnvctrl-dev \
             ncurses-dev \

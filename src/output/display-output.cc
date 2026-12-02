@@ -27,6 +27,7 @@
 #include <config.h>
 
 #include <algorithm>
+#include <string>
 #include <vector>
 
 #include "../conky.h"
@@ -78,21 +79,38 @@ static bool initialize_output(display_output_base *output) {
   return true;
 }
 
-void initialize_display_outputs() {
+void initialize_display_outputs(lua::state &state) {
   for (auto [t, out] : registered_outputs()) {
     LOG_DEBUG("found display output '{}'", out->name);
   }
 
-  auto selected_outputs = parse_output_settings(*state);
+  auto plan = parse_output_settings(state);
   std::set<output_t> initialized_selection;
+  auto format_selection = [](const std::set<output_t> &outputs) {
+    std::string result;
+    for (auto output : outputs) {
+      if (!result.empty()) { result += ", "; }
+      result += fmt::format("{}", output);
+    }
+    return result.empty() ? std::string("none") : result;
+  };
+  LOG_INFO("display startup: {} selection; requested [{}], will try [{}]",
+           plan.explicit_selection ? "explicit" : "inferred or legacy",
+           format_selection(plan.requested), format_selection(plan.selected));
 
-  for (auto output_type : selected_outputs) {
+  for (auto output_type : plan.selected) {
     auto primary_it = registered_outputs().find(output_type);
-    if (primary_it == registered_outputs().end()) continue;
+    if (primary_it == registered_outputs().end()) {
+      LOG_WARNING("display backend '{}' was selected but is not registered",
+                  output_type);
+      continue;
+    }
     auto output = primary_it->second;
 
     if (initialize_output(output)) {
       initialized_selection.insert(output_type);
+    } else {
+      LOG_WARNING("display backend '{}' failed to initialize", output->name);
     }
   }
 
@@ -113,16 +131,16 @@ void initialize_display_outputs() {
 namespace {
 void cancel_backend_reload(const output_selection_plan &plan) {
 #ifdef BUILD_X11
-  if (plan.contains(output_t::X11)) { x11_cancel_reload(); }
+  if (plan.selected.contains(output_t::X11)) { x11_cancel_reload(); }
 #endif
 #ifdef BUILD_HTTP
-  if (plan.contains(output_t::HTTP)) { http_cancel_reload(); }
+  if (plan.selected.contains(output_t::HTTP)) { http_cancel_reload(); }
 #endif
 #ifdef BUILD_NCURSES
-  if (plan.contains(output_t::NCURSES)) { ncurses_cancel_reload(); }
+  if (plan.selected.contains(output_t::NCURSES)) { ncurses_cancel_reload(); }
 #endif
 #ifdef BUILD_WAYLAND
-  if (plan.contains(output_t::WAYLAND)) { wayland_cancel_reload(); }
+  if (plan.selected.contains(output_t::WAYLAND)) { wayland_cancel_reload(); }
 #endif
 }
 }  // namespace
@@ -136,22 +154,23 @@ void display_reload::prepare(const output_selection_plan &selected,
   plan = selected;
   prepared_resources = true;
 #ifdef BUILD_X11
-  if (plan.contains(output_t::X11) && !x11_prepare_reload(config)) {
+  if (plan.selected.contains(output_t::X11) && !x11_prepare_reload(config)) {
     USER_ERR("cannot prepare X11 display");
   }
 #endif
 #ifdef BUILD_HTTP
-  if (plan.contains(output_t::HTTP) && !http_prepare_reload(config)) {
+  if (plan.selected.contains(output_t::HTTP) && !http_prepare_reload(config)) {
     USER_ERR("cannot prepare HTTP port");
   }
 #endif
 #ifdef BUILD_NCURSES
-  if (plan.contains(output_t::NCURSES) && !ncurses_prepare_reload()) {
+  if (plan.selected.contains(output_t::NCURSES) && !ncurses_prepare_reload()) {
     USER_ERR("cannot prepare terminal output");
   }
 #endif
 #ifdef BUILD_WAYLAND
-  if (plan.contains(output_t::WAYLAND) && !wayland_prepare_reload(config)) {
+  if (plan.selected.contains(output_t::WAYLAND) &&
+      !wayland_prepare_reload(config)) {
     USER_ERR("cannot prepare Wayland display");
   }
 #endif
@@ -159,8 +178,8 @@ void display_reload::prepare(const output_selection_plan &selected,
 
 bool display_reload::retains(const display_output_base *output) const {
 #ifdef BUILD_HTTP
-  if (output->type == output_t::HTTP && plan.contains(output_t::HTTP) &&
-      http_retain_during_reload()) {
+  if (output->type == output_t::HTTP &&
+      plan.selected.contains(output_t::HTTP) && http_retain_during_reload()) {
     return true;
   }
 #endif
@@ -169,14 +188,14 @@ bool display_reload::retains(const display_output_base *output) const {
 
 bool display_reload::reuse_x11_drawable() const {
 #ifdef BUILD_X11
-  return plan.contains(output_t::X11) && x11_reuse_drawable();
+  return plan.selected.contains(output_t::X11) && x11_reuse_drawable();
 #endif
   return false;
 }
 
 void display_reload::activate() const {
-  resolved_outputs = plan;
-  for (auto type : plan) {
+  resolved_outputs = plan.selected;
+  for (auto type : plan.selected) {
     auto *output = registered_outputs().at(type);
     if (!initialize_output(output)) {
       SYSTEM_ERR("prepared '{}' output failed during activation", output->name);

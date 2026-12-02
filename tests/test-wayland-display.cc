@@ -1,12 +1,12 @@
 #include "catch2/catch.hpp"
 #include "config.h"
 
-#ifdef BUILD_WAYLAND
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "output/wayland-display.hh"
+#include "output/wayland-shell-policy.hh"
 
 namespace {
 struct fake_output {
@@ -164,5 +164,71 @@ TEST_CASE("wayland_output_selection", "[wayland][display]") {
     CHECK(conky::select_wayland_output(sparse, "DP-2") == 1);
     CHECK_FALSE(conky::select_wayland_output(sparse, "0").has_value());
   }
+}
+
+TEST_CASE("wayland_shell_policy", "[wayland][display]") {
+  using conky::wayland_shell;
+  using conky::wayland_window_role;
+
+  SECTION("normal toplevel stays xdg even when layer-shell is available") {
+    auto policy = conky::choose_wayland_shell(true, wayland_window_role::NORMAL,
+                                              false, false, true, true);
+    CHECK(policy.shell == wayland_shell::XDG);
+    CHECK_FALSE(policy.requires_layer_shell);
+  }
+
+  SECTION("positioned intent uses advertised layer-shell") {
+    auto policy = conky::choose_wayland_shell(
+        false, wayland_window_role::POSITIONED, false, false, true, true);
+    CHECK(policy.shell == wayland_shell::LAYER);
+  }
+
+  SECTION("positioned intent records xdg fallback limitation") {
+    auto policy = conky::choose_wayland_shell(
+        false, wayland_window_role::POSITIONED, false, false, false, true);
+    CHECK(policy.shell == wayland_shell::XDG);
+    CHECK(policy.requires_layer_shell);
+  }
+
+  SECTION("above stacking hint requires layer-shell") {
+    auto policy = conky::choose_wayland_shell(true, wayland_window_role::NORMAL,
+                                              true, false, false, true);
+    CHECK(policy.shell == wayland_shell::XDG);
+    CHECK(policy.requires_layer_shell);
+  }
+
+  SECTION("missing both shell protocols is unavailable") {
+    auto policy = conky::choose_wayland_shell(
+        false, wayland_window_role::POSITIONED, false, false, false, false);
+    CHECK(policy.shell == wayland_shell::UNAVAILABLE);
+    CHECK(policy.requires_layer_shell);
+  }
+}
+
+#ifdef BUILD_WAYLAND
+TEST_CASE("wayland_logical_output_bounds", "[wayland][display]") {
+  conky::wayland_output_geometry output{
+      .position = conky::vec2i(2560, 0),
+      .mode_pixels = conky::vec2i(3072, 1920),
+      .scale = 2,
+      .logical_position = std::nullopt,
+      .logical_size = std::nullopt,
+  };
+  auto bounds = output.bounds();
+  CHECK((bounds.pos() == conky::vec2i(2560, 0)));
+  CHECK((bounds.size() == conky::vec2i(1536, 960)));
+
+  // The compositor reports logical bounds independently of the buffer scale
+  // when this head moves to the left and uses 150% scaling.
+  output.logical_position = conky::vec2i(-2048, 240);
+  output.logical_size = conky::vec2i(2048, 1280);
+  bounds = output.bounds();
+  CHECK((bounds.pos() == conky::vec2i(-2048, 240)));
+  CHECK((bounds.size() == conky::vec2i(2048, 1280)));
+
+  output.logical_position.reset();
+  output.logical_size.reset();
+  output.swaps_axes = true;
+  CHECK((output.bounds().size() == conky::vec2i(960, 1536)));
 }
 #endif

@@ -72,6 +72,8 @@ constexpr bool BUILD_X11_V = false;
 
 #cmakedefine BUILD_XINERAMA 1
 
+#cmakedefine HAVE_XRANDR 1
+
 #cmakedefine BUILD_XFT 1
 
 #cmakedefine BUILD_XSHAPE 1

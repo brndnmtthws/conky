@@ -60,9 +60,10 @@ struct event {
 
  private:
   constexpr event(event_error err) : inner(err) {}
-  event(Display *display, XEvent inner);
 
  public:
+  event(Display *display, XEvent inner);
+
   /// Constructs an event directly wrapping any of the `variant`
   /// alternatives.
   ///
@@ -80,12 +81,6 @@ struct event {
   constexpr event &operator=(Inner &&value) {
     inner = std::forward<Inner>(value);
     return *this;
-  }
-
-  static inline event read(Display *display) {
-    XEvent ev;
-    XNextEvent(display, &ev);
-    return event(display, ev);
   }
 
   constexpr std::optional<event_error> as_err() const noexcept {

@@ -145,6 +145,9 @@ values:
       "wayland-N"/":N" with an optional ".output" selector (e.g.
       "wayland-0.DP-2" or ":0.1"); custom relative socket names can be set via
       WAYLAND_DISPLAY. Output placement on Wayland requires wlr-layer-shell.
+      For Wayland layer surfaces, if the selected output disappears, Conky
+      lets the compositor choose an output. When the original output
+      reappears, Conky requests it again.
   - name: double_buffer
     desc: |-
       Use the Xdbe extension? (eliminates flicker) It is highly
@@ -478,6 +481,9 @@ values:
       This replaces the deprecated `out_to_x`, `out_to_wayland`,
       `out_to_ncurses`, `out_to_http`, and `out_to_console` settings, which
       remain accepted for backwards compatibility.
+      Run `conky --doctor` with a trusted configuration to see which backends
+      Conky would try and which requested backends are missing from the build.
+      The report does not verify that a backend can initialize.
   - name: override_utf8_locale
     desc: Force UTF8. Requires [XFT](#use_xft).
   - name: overwrite_file
@@ -767,4 +773,7 @@ values:
       Replaced by [`text_alpha`](#text_alpha); it unifies the old X11 `xftalpha`
       and Wayland `textalpha` settings.
   - name: xinerama_head
-    desc: Specify a Xinerama head.
+    desc: |-
+      Select a monitor by its zero-based index on X11. With RandR 1.5 or later,
+      if that monitor disappears, Conky uses an available monitor. It returns
+      to the original monitor when it reappears, even if its index has changed.

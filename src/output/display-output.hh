@@ -38,7 +38,7 @@ typedef struct _cairo_surface cairo_surface_t;
 
 namespace conky {
 
-void initialize_display_outputs();
+void initialize_display_outputs(lua::state &state);
 
 bool shutdown_display_outputs();
 

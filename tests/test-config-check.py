@@ -49,6 +49,20 @@ class ConfigCheck(unittest.TestCase):
         self.assertFalse(marker.exists(), "check constructed an exec collector")
         self.assertEqual(self.check(config("", "plain"), "--check-config=syntax").returncode, 0)
 
+    @unittest.skipUnless(os.environ.get("CONKY_TEST_WINDOW_HINTS") == "1", "window hints support required")
+    def test_window_hint_strings_use_their_setting_converter(self):
+        valid = self.check(config(
+            "output_backend = 'console', own_window_hints = 'undecorated,sticky,below,skip_taskbar,skip_pager'",
+            "plain",
+        ))
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        invalid = self.check(config(
+            "output_backend = 'console', own_window_hints = 'not_a_window_hint'",
+            "plain",
+        ))
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("own_window_hints", invalid.stderr)
+
     def test_invalid_settings_and_text_are_strict_only(self):
         for source in (
             config("output_backend = 'console', update_interval = 'bad'", "plain"),
@@ -67,6 +81,27 @@ class ConfigCheck(unittest.TestCase):
         for mode in ("--check-config", "--check-config=syntax"):
             with self.subTest(mode=mode):
                 self.assertNotEqual(self.check("conky.config = {", mode).returncode, 0)
+
+    def test_doctor_cannot_override_syntax_only_check(self):
+        marker = Path(self.directory.name) / "unexpected-lua"
+        self.path.write_text(
+            f"io.open([[{marker}]], 'w'):close()\n" + config("", "plain"),
+            encoding="utf-8",
+        )
+        for flags in (
+            ["--doctor", "--check-config=syntax"],
+            ["--check-config=syntax", "--doctor"],
+        ):
+            result = subprocess.run(
+                [BINARY, "-c", str(self.path), *flags],
+                env=self.environment,
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot be used together", result.stderr)
+            self.assertFalse(marker.exists(), "syntax check executed trusted Lua")
 
     def test_trusted_lua_runs_only_in_strict_check(self):
         marker = Path(self.directory.name) / "trusted-ran"

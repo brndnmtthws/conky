@@ -291,7 +291,8 @@ class simple_config_setting : public config_setting_template<T> {
   void lua_setter(lua::state &l, bool init) override;
   virtual bool valid(lua::state &l, int index) override {
     if (!do_convert(l, index).second) { return false; }
-    if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
+    if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool> &&
+                  Traits::type == lua::TNUMBER) {
       if (l.isnil(index)) { return true; }
       if (!l.is_integer_value(index)) { return false; }
       using bounds = std::conditional_t<std::numeric_limits<T>::is_signed,
