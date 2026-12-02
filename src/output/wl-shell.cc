@@ -71,6 +71,7 @@ layer_shell_surface::layer_shell_surface(const params &p)
     : m_on_close(p.on_close) {
   m_layer_surface = zwlr_layer_shell_v1_get_layer_surface(
       p.layer_shell, p.surface, p.output, p.layer, p.m_namespace);
+  if (!m_layer_surface) { return; }
   zwlr_layer_surface_v1_add_listener(m_layer_surface, &listener, this);
 }
 
@@ -121,8 +122,10 @@ const xdg_toplevel_listener xdg_shell_surface::toplevel_listener = {
 
 xdg_shell_surface::xdg_shell_surface(const params &p) : m_on_close(p.on_close) {
   m_xdg_surface = xdg_wm_base_get_xdg_surface(p.xdg_shell, p.surface);
+  if (!m_xdg_surface) { return; }
   xdg_surface_add_listener(m_xdg_surface, &surface_listener, this);
   m_xdg_toplevel = xdg_surface_get_toplevel(m_xdg_surface);
+  if (!m_xdg_toplevel) { return; }
   xdg_toplevel_add_listener(m_xdg_toplevel, &toplevel_listener, this);
   if (!p.title.empty()) {
     xdg_toplevel_set_title(m_xdg_toplevel, p.title.c_str());

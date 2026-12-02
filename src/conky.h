@@ -148,10 +148,6 @@ struct conftree {
   struct conftree *back;
 };
 
-void load_config_file();
-void load_config_file(bool extract_text);
-
-char *get_global_text(void);
 extern long global_text_lines;
 
 #define MAX_TEMPLATES 10
@@ -245,7 +241,7 @@ class music_player_interval_setting
   typedef conky::simple_config_setting<double> Base;
 
  protected:
-  virtual void lua_setter(lua::state &l, bool init);
+  void lua_setter(lua::state &l, bool init) override;
 
  public:
   music_player_interval_setting() : Base("music_player_interval", 0, true) {}
@@ -402,6 +398,7 @@ extern conky::simple_config_setting<bool> out_to_stdout;
 
 void setup_inotify();
 void initialisation(int argc, char **argv);
+void check_config(int argc, char **argv, bool syntax_only);
 void set_current_config();
 void prepare_display_doctor_config();
 int parse_integer_option(const char *value, const char *description);
@@ -420,6 +417,7 @@ constexpr int option_doctor = 0x100;
 constexpr int option_list_devices = 0x102;
 extern const char *getopt_string;
 extern const struct option longopts[];
+inline constexpr int check_config_option = 0x101;
 
 extern conky::simple_config_setting<bool> out_to_stdout;
 extern conky::simple_config_setting<bool> out_to_stderr;

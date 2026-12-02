@@ -57,7 +57,7 @@ class font_setting : public conky::simple_config_setting<std::string> {
   typedef conky::simple_config_setting<std::string> Base;
 
  protected:
-  virtual void lua_setter(lua::state &l, bool init);
+  void lua_setter(lua::state &l, bool init) override;
 
  public:
   font_setting() : Base("font", "6x10", false) {}

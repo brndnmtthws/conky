@@ -76,40 +76,118 @@ static void llua_load(const char *script);
 lua_State *lua_L = nullptr;
 static std::recursive_mutex lua_call_mutex;
 
+std::unique_lock<std::recursive_mutex> llua_lock_runtime() {
+  return std::unique_lock(lua_call_mutex);
+}
+
 namespace {
+// Keep the existing legacy space delimiter unless a semicolon is present.
+template <typename Callback>
+void for_each_lua_script(std::string files, Callback callback) {
+  const char delimiter = files.find(';') != std::string::npos ? ';' : ' ';
+  for (char &ch : files) {
+    if (ch == delimiter) { ch = '\0'; }
+  }
+
+  const char *end = files.data() + files.size();
+  for (const char *script = files.c_str(); script < end;
+       script += strlen(script) + 1) {
+    if (*script != '\0') { callback(script); }
+  }
+}
+
+std::filesystem::path xdg_script_directory() {
+  return to_real_path(XDG_CONFIG_FILE, false).parent_path();
+}
+
+bool file_exists(const std::filesystem::path &path) {
+  struct stat info {};
+  return stat(path.c_str(), &info) == 0;
+}
+
+std::string script_package_path(std::string package_path) {
+  std::string prefix;
+  const auto xdg = xdg_script_directory();
+  const auto config = current_config.parent_path();
+  if (file_exists(xdg)) { prefix += (xdg / "?.lua").string() + ';'; }
+  if (config != xdg && file_exists(config)) {
+    prefix += (config / "?.lua").string() + ';';
+  }
+  return prefix + package_path;
+}
+
+std::optional<std::filesystem::path> resolve_lua_script(
+    const char *script, const std::string &package_path) {
+  // Resolution is also used by the syntax validator, so path expansion must
+  // not execute shell commands.
+  auto path = to_real_path(script, false);
+  if (file_exists(path)) { return path; }
+
+  const std::filesystem::path script_path(script);
+  if (!script_path.is_absolute()) {
+    path = to_real_path((xdg_script_directory() / script_path).string(), false);
+    if (file_exists(path)) { return path; }
+  }
+
+  std::istringstream templates(package_path);
+  for (std::string pattern; std::getline(templates, pattern, ';');) {
+    // lua_load accepts full filenames. Strip a template's .lua suffix,
+    // while preserving templates such as ?/init.lua.
+    if (auto suffix = pattern.find("?.lua"); suffix != std::string::npos) {
+      pattern.replace(suffix, 5, "?");
+    }
+    const auto placeholder = pattern.find('?');
+    if (placeholder == std::string::npos) { continue; }
+    pattern.replace(placeholder, 1, script);
+    path = to_real_path(pattern, false);
+    if (file_exists(path)) { return path; }
+  }
+  return std::nullopt;
+}
+
+void validate_lua_scripts(const std::string &files) {
+  if (files.empty()) { return; }
+
+  // The config VM can change its package.path, but scripts run in a freshly
+  // initialized scripting VM on startup/reload. Use the same default paths.
+  lua::state scripts;
+  scripts.getglobal("package");
+  scripts.rawgetfield(-1, "path");
+  const auto package_path = script_package_path(scripts.tostring(-1));
+  scripts.pop(2);
+
+  for_each_lua_script(files, [&](const char *script) {
+    const auto path = resolve_lua_script(script, package_path);
+    if (!path) {
+      throw conky::error(
+          fmt::format("lua_load '{}': script not found", script));
+    }
+    try {
+      scripts.loadfile(path->c_str());
+      scripts.pop();
+    } catch (const lua::exception &error) {
+      throw conky::error(
+          fmt::format("lua_load '{}': {}", script, error.what()));
+    }
+  });
+}
+
 class lua_load_setting : public conky::simple_config_setting<std::string> {
   using Base = conky::simple_config_setting<std::string>;
 
  protected:
+  bool valid(lua::state &l, int index) override {
+    if (!Base::valid(l, index)) { return false; }
+    if (!l.isnil(index)) { validate_lua_scripts(l.tostring(index)); }
+    return true;
+  }
+
   void lua_setter(lua::state &l, bool init) override {
     lua::stack_sentry s(l, -2);
 
     Base::lua_setter(l, init);
 
-    if (init) {
-      std::string files = do_convert(l, -1).first;
-
-      // Split file names into separate `\0` strings
-      if (files.find(';') != std::string::npos) {
-        for (auto &ch : files) {
-          if (ch == ';') { ch = '\0'; }
-        }
-      } else {
-        // TODO: Remove space-delimited file name handling in 3 years (2028.)
-        for (auto &ch : files) {
-          if (ch == ' ') { ch = '\0'; }
-        }
-      }
-
-      const char *start = files.c_str();
-      const char *end = start + files.size();
-      while (start < end) {
-        if (*start != '\0') {  // Skip empty strings
-          llua_load(start);
-        }
-        start += strlen(start) + 1;
-      }
-    }
+    if (init) { for_each_lua_script(do_convert(l, -1).first, llua_load); }
 
     ++s;
   }
@@ -228,38 +306,12 @@ void llua_init() {
   lua_setfield(lua_L, -3, "cpath");  // stack: package.cpath, package
   lua_pop(lua_L, 1);                 // stack: package
 
-  /* Add config file and XDG paths to package.path so scripts can load other
-   * scripts from relative paths */
-  {
-    struct stat file_stat {};
-
-    std::string path_ext;
-
-    // add XDG directory to lua path
-    auto xdg_path =
-        std::filesystem::path(to_real_path(XDG_CONFIG_FILE)).parent_path();
-    if (stat(xdg_path.c_str(), &file_stat) == 0) {
-      path_ext.append(xdg_path);
-      path_ext.append("/?.lua");
-      path_ext.push_back(';');
-    }
-
-    auto parent_path = current_config.parent_path();
-    if (xdg_path != parent_path && stat(parent_path.c_str(), &file_stat) == 0) {
-      path_ext.append(parent_path);
-      path_ext.append("/?.lua");
-      path_ext.push_back(';');
-    }
-
-    lua_getfield(lua_L, -1, "path");  // stack: package.path, package
-    old_path = std::string(lua_tostring(lua_L, -1));
-    new_path = path_ext + old_path;
-
-    lua_pushstring(lua_L,
-                   new_path.c_str());  // stack: new_path, package.path, package
-    lua_setfield(lua_L, -3, "path");   // stack: package.path, package
-    lua_pop(lua_L, 1);                 // stack: package
-  }
+  // Let scripts require modules from the XDG directory and config directory.
+  lua_getfield(lua_L, -1, "path");
+  new_path = script_package_path(lua_tostring(lua_L, -1));
+  lua_pop(lua_L, 1);
+  lua_pushstring(lua_L, new_path.c_str());
+  lua_setfield(lua_L, -2, "path");
   lua_pop(lua_L, 1);  // stack is empty
 
   lua_pushstring(lua_L, PACKAGE_NAME " " VERSION " compiled for " BUILD_ARCH);
@@ -293,79 +345,31 @@ void llua_init() {
 #endif /* BUILD_X11 */
 }
 
-inline bool file_exists(const char *path) {
-  struct stat buffer;
-  return (stat(path, &buffer) == 0);
-}
-
 void llua_load(const char *script) {
   std::lock_guard<std::recursive_mutex> lock(lua_call_mutex);
-  int error;
+  std::string package_path;
+  lua_getglobal(lua_L, "package");
+  if (lua_istable(lua_L, -1)) {
+    lua_pushliteral(lua_L, "path");
+    lua_rawget(lua_L, -2);
+    if (const char *path = lua_tostring(lua_L, -1)) { package_path = path; }
+    lua_pop(lua_L, 1);
+  }
+  lua_pop(lua_L, 1);
 
-  std::filesystem::path path;
-  std::filesystem::path script_path(script);
-
-  path = to_real_path(script);  // handles ~/some/path.lua
-  if (!file_exists(path.c_str())) {
-    if (!script_path.is_absolute()) {
-      auto cfg_path = std::filesystem::path(to_real_path(XDG_CONFIG_FILE));
-      auto cfg_dir = cfg_path.parent_path();
-
-      // prepend the config directory to the script path
-      auto full = cfg_dir / script_path;
-      path = to_real_path(full.c_str());
-    } else {
-      // Already an absolute path
-      path = to_real_path(script);
-    }
+  const auto path = resolve_lua_script(script, package_path);
+  if (!path) {
+    LOG_ERROR("lua script '{}' not found", script);
+    return;
   }
 
-  if (!file_exists(path.c_str())) {
-    bool found_alternative = false;
-
-    // Try resolving file name by using files in lua path:
-    lua_getglobal(lua_L, "package");  // stack: package
-    lua_getfield(lua_L, -1, "path");  // stack: package.path, package
-    auto lua_path = lua_tostring(lua_L, -1);
-    lua_pop(lua_L, 2);  // stack is empty
-
-    std::stringstream path_stream(lua_path);
-    std::string current;
-    while (std::getline(path_stream, current, ';')) {
-      // lua_load conky variable accepts full file names, so replace "?.lua"
-      // with "?" to ensure file names don't get the unexpected .lua suffix; but
-      // modules with init.lua will still work.
-      size_t substitute_pos = current.find("?.lua");
-      if (substitute_pos != std::string::npos) {
-        current.replace(substitute_pos, 5, "?");
-      }
-
-      substitute_pos = current.find('?');
-      if (substitute_pos == std::string::npos) { continue; }
-      current.replace(substitute_pos, 1, script);
-      path = to_real_path(current);
-
-      if (file_exists(path.c_str())) {
-        found_alternative = true;
-        break;
-      }
-    }
-
-    if (!found_alternative) {
-      LOG_ERROR("lua script '{}' not found", script);
-      // return without initializing lua_L because other parts of the code rely
-      // on it being null if the script is not loaded
-      return;
-    }
-  }
-
-  error = luaL_dofile(lua_L, path.c_str());
+  const int error = luaL_dofile(lua_L, path->c_str());
   if (error != 0) {
-    LOG_ERROR("lua load error in '{}': {}", path, lua_tostring(lua_L, -1));
+    LOG_ERROR("lua load error in '{}': {}", *path, lua_tostring(lua_L, -1));
     lua_pop(lua_L, 1);
 #ifdef HAVE_SYS_INOTIFY_H
   } else if (!llua_block_notify && inotify_fd != -1) {
-    llua_append_notify(path.c_str());
+    llua_append_notify(path->c_str());
 #endif /* HAVE_SYS_INOTIFY_H */
   }
 }
@@ -478,6 +482,7 @@ static char *llua_getstring(const char *args) {
  * contents if it returned one, nullopt otherwise */
 std::optional<conky::http_response> llua_http_response_hook() {
   std::lock_guard<std::recursive_mutex> lock(lua_call_mutex);
+  if (!state || !lua_L) { return std::nullopt; }
   if (lua_http_response_hook.get(*state).empty()) { return std::nullopt; }
 
   std::string func =

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -150,14 +151,14 @@ def main(conky, sway, swaymsg):
             )
             trace_path = path / "conky.log"
             with process([conky, "-c", str(conky_config)], env, trace_path) as widget:
-                def wait_frame(bound, output, scale, after=0):
+                def wait_frame(bound, output, scale, after=0, min_width=200):
                     def rendered():
                         for generation, layer, requested, mapped, logical, pixels in layer_frames(trace_path.read_text()):
                             if (
                                 generation > after
                                 and requested == bound
                                 and mapped == output
-                                and logical[0] >= 200
+                                and logical[0] >= min_width
                                 and pixels == tuple(math.ceil(size * scale) for size in logical)
                             ):
                                 return generation, layer
@@ -166,6 +167,49 @@ def main(conky, sway, swaymsg):
                     return wait_for(widget, trace_path, rendered, f"no frame on {output} at scale {scale}")
 
                 first, _ = wait_frame(target, target, 1.5)
+                initial_config = conky_config.read_text()
+                # Reject an unreachable replacement compositor without
+                # disturbing the existing surface, then adopt a valid reload.
+                conky_config.write_text(
+                    initial_config.replace(
+                        f"display='{target}'",
+                        f"display='{path / 'missing-socket'}'",
+                    )
+                )
+                widget.send_signal(signal.SIGUSR1)
+                wait_for(
+                    widget,
+                    trace_path,
+                    lambda: "keeping the active configuration" in trace_path.read_text(),
+                    "Conky did not reject the unreachable display",
+                )
+                assert widget.poll() is None
+                conky_config.write_text(initial_config.replace("minimum_width=200", "minimum_width=320"))
+                widget.send_signal(signal.SIGUSR1)
+                first, _ = wait_frame(target, target, 1.5, first, min_width=320)
+                # The replacement must choose its own role in both
+                # directions, and hints alone can switch a normal window
+                # back to a layer surface.
+                offset = trace_path.stat().st_size
+                normal = initial_config.replace("own_window_type='panel'", "own_window_type='normal'")
+                conky_config.write_text(normal)
+                widget.send_signal(signal.SIGUSR1)
+
+                def rendered_toplevel():
+                    trace = trace_path.read_bytes()[offset:]
+                    role = trace.find(b".get_toplevel(")
+                    return role >= 0 and re.search(
+                        rb"wl_surface\s*[@#]\d+\.attach\(wl_buffer", trace[role:]
+                    )
+
+                wait_for(widget, trace_path, rendered_toplevel, "no frame on the replacement xdg toplevel")
+                conky_config.write_text(
+                    normal.replace("own_window_type='normal'", "own_window_type='normal', own_window_hints='below'")
+                    .replace("minimum_width=200", "minimum_width=320")
+                )
+                widget.send_signal(signal.SIGUSR1)
+                first, _ = wait_frame(target, target, 1.5, first, min_width=320)
+
                 assert ipc("output", target, "disable")[0]["success"]
                 second, _ = wait_frame(None, fallback, 1, first)
                 assert ipc("output", target, "enable")[0]["success"]

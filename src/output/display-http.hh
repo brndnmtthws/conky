@@ -61,6 +61,10 @@ class display_output_http : public display_output_base {
   // struct MHD_Daemon *httpd;
 };
 
+bool http_prepare_reload(lua::state &config);
+void http_cancel_reload();
+bool http_retain_during_reload();
+
 std::string html_escape(const std::string &input);
 
 // Response built from the user's lua_http_response_hook, if configured.

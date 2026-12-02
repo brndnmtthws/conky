@@ -32,6 +32,7 @@
 #endif
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -71,6 +72,7 @@ enum class screen_edge : uint8_t {
 class shell_surface {
  public:
   virtual ~shell_surface() = default;
+  virtual bool valid() const = 0;
 
   // A client may not attach its first buffer until configure is acknowledged.
   bool configured() const { return m_configured; }
@@ -104,7 +106,7 @@ class shell_surface {
 
 /// @brief Called when the compositor closes the shell surface (toplevel close
 /// button, layer surface closed).
-using close_shell_handler = void (*)();
+using close_shell_handler = std::function<void()>;
 
 struct shell_params {
   close_shell_handler on_close = nullptr;
@@ -124,6 +126,7 @@ class layer_shell_surface final : public shell_surface {
 
   explicit layer_shell_surface(const params &p);
   ~layer_shell_surface() override;
+  bool valid() const override { return m_layer_surface != nullptr; }
 
   void set_size(uint32_t width, uint32_t height) override;
   void reserve_space(screen_edge edge, int exclusive_zone, int margin_x,
@@ -155,6 +158,7 @@ class xdg_shell_surface final : public shell_surface {
 
   explicit xdg_shell_surface(const params &p);
   ~xdg_shell_surface() override;
+  bool valid() const override { return m_xdg_toplevel != nullptr; }
 
   void set_size(uint32_t width, uint32_t height) override;
 

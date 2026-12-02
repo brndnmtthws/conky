@@ -43,7 +43,7 @@ class colour_setting
   typedef conky::simple_config_setting<Colour, colour_traits> Base;
 
  protected:
-  virtual void lua_setter(lua::state &l, bool init);
+  void lua_setter(lua::state &l, bool init) override;
 
  public:
   colour_setting(const std::string &name_, unsigned long default_value_ = 0)

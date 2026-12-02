@@ -63,6 +63,8 @@ enum class output_t : uint32_t {
   OUTPUT_COUNT
 };
 
+void validate_output_settings(lua::state &config);
+
 /// Display output backend **selection** function.
 ///
 /// This function returns a set of backends that should be used for

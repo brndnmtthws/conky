@@ -234,6 +234,11 @@ class state : private std::mutex {
   integer tointeger(int index) throw() {
     return lua_tointeger(cobj.get(), index);
   }
+  bool is_integer_value(int index) const {
+    int valid;
+    lua_tointegerx(cobj.get(), index, &valid);
+    return valid != 0;
+  }
   number tonumber(int index) throw() { return lua_tonumber(cobj.get(), index); }
   void *touserdata(int index) throw() {
     return lua_touserdata(cobj.get(), index);

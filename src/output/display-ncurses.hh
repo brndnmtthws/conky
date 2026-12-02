@@ -61,6 +61,9 @@ class display_output_ncurses : public display_output_console {
   // ncurses-specific
 };
 
+bool ncurses_prepare_reload();
+void ncurses_cancel_reload();
+
 }  // namespace conky
 
 #endif /* DISPLAY_NCURSES_HH */

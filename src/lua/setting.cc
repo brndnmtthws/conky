@@ -208,15 +208,15 @@ settings_vector make_settings_vector() {
       ret.push_back(setting);
     }
   }
+  const auto ordered_count = ret.size();
   for (auto &setting : *settings) {
     if (std::find(settings_ordering.begin(), settings_ordering.end(),
                   setting.second->name) == settings_ordering.end()) {
       ret.push_back(setting.second);
     }
   }
-  auto start = ret.begin();
-  std::advance(start, settings_ordering.size());
-  sort(start, ret.end(), &priv::config_setting_base::seq_compare);
+  sort(ret.begin() + ordered_count, ret.end(),
+       &priv::config_setting_base::seq_compare);
 
   return ret;
 }
@@ -274,10 +274,14 @@ bool config_setting_base::is_set(lua::state &l) {
   l.checkstack(2);
 
   l.getglobal("conky");
-  l.getfield(-1, "config");
+  l.rawgetfield(-1, "config");
   l.replace(-2);
 
-  l.getfield(-1, name.c_str());
+  if (l.type(-1) == lua::TTABLE) {
+    l.rawgetfield(-1, name.c_str());
+  } else {
+    l.getfield(-1, name.c_str());
+  }
   bool set = !l.isnil(-1);
   l.pop(2);
 
@@ -406,6 +410,40 @@ void set_config_settings(lua::state &l) {
       while (l.next(-2)) {
         l.pop();
         get_setting(l, -1);
+      }
+    }
+    l.pop();
+  }
+  l.pop();
+}
+
+void validate_config_settings(lua::state &l) {
+  get_next_seq_no();
+  lua::stack_sentry restore(l);
+  l.checkstack(4);
+  l.getglobal("conky");
+  if (l.type(-1) != lua::TTABLE) {
+    USER_ERR("'conky' must be a table in config");
+  }
+  l.rawgetfield(-1, "config");
+  if (l.type(-1) != lua::TTABLE) {
+    USER_ERR("'conky.config' must be a table in config");
+  }
+  normalize_aliased_settings(l);
+  for (const auto &[name, setting] : *settings) {
+    l.rawgetfield(-1, name.c_str());
+    if (!setting->valid(l, -1)) {
+      throw conky::error(fmt::format("invalid value for setting '{}'", name));
+    }
+    l.pop();
+  }
+  l.pushnil();
+  while (l.next(-2)) {
+    if (l.type(-2) == lua::TSTRING) {
+      const auto name = l.tostring(-2);
+      if (settings->count(name) == 0 &&
+          removed_settings.find(name) == removed_settings.end()) {
+        USER_ERR("unknown setting '{}'", name);
       }
     }
     l.pop();

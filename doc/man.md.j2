@@ -93,6 +93,14 @@ An easy way to force Conky to reload your *\~/.config/conky/conky.conf*:
 \"killall -SIGUSR1 conky\". Saves you the trouble of having to kill and
 then restart.
 
+When a save or SIGUSR1 triggers a reload, Conky checks the new configuration
+and prepares its requested outputs before replacing the running widget.
+If either step fails, the current widget keeps running. Once Conky starts
+replacing the runtime, changes cannot be rolled back.
+Checks and reloads reject errors that startup may recover from, such as
+unknown settings and invalid setting types. Deprecated aliases are still
+accepted.
+
 # OPTIONS
 
 Command line options override configurations defined in configuration
@@ -112,6 +120,19 @@ file.
 **-c \| \--config=** **FILE** 
 
 :   Config file to load instead of *\~/.config/conky/conky.conf*.
+
+**\--check-config**
+
+:   Execute the configuration file as trusted Lua. Check setting names and
+    values, text object names and structural syntax, and arguments that can be
+    checked without constructing text objects. Check output selection, not
+    whether a display or HTTP port is available. Conky compiles scripts listed
+    in `lua_load` without running them or their hooks. Conky does not start
+    collectors or load fonts in this mode.
+
+**\--check-config=syntax**
+
+:   Check only the Lua syntax of the configuration file, without executing it.
 
 **-C \| \--print-config** 
 

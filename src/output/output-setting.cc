@@ -31,6 +31,8 @@
 
 #include "output-setting.hh"
 
+#include <algorithm>
+#include <array>
 #include <initializer_list>
 #include <optional>
 #include <set>
@@ -123,6 +125,27 @@ class output_backend_setting_t
   explicit output_backend_setting_t(const std::string &name) : Base(name) {}
 
  protected:
+  bool valid(lua::state &l, int index) override {
+    if (!parse_output_backends(l, index, name).second) { return false; }
+    if (l.type(index) != lua::TTABLE) { return true; }
+
+    lua::stack_sentry restore(l);
+    index = l.absindex(index);
+    size_t entries = 0;
+    lua::integer last = 0;
+    l.pushnil();
+    while (l.next(index)) {
+      if (l.type(-2) != lua::TNUMBER || !l.is_integer_value(-2) ||
+          l.tointeger(-2) < 1 || l.type(-1) != lua::TSTRING) {
+        return false;
+      }
+      last = std::max(last, l.tointeger(-2));
+      ++entries;
+      l.pop();
+    }
+    return static_cast<size_t>(last) == entries;
+  }
+
   std::set<output_t> getter(lua::state &l) override {
     lua::stack_sentry s(l, -1);
     auto result = parse_output_backends(l, -1, name);
@@ -207,8 +230,8 @@ constexpr bool is_built(output_t output) {
 
 // Graphical surfaces and the full-screen terminal UI are mutually exclusive;
 // at most one of these may be active at a time.
-constexpr output_t PRIMARY_OUTPUTS[] = {output_t::X11, output_t::WAYLAND,
-                                        output_t::NCURSES};
+constexpr std::array PRIMARY_OUTPUTS{output_t::X11, output_t::WAYLAND,
+                                     output_t::NCURSES};
 
 bool has_no_primary(std::set<output_t> &outputs) {
   for (output_t primary : PRIMARY_OUTPUTS) {
@@ -473,6 +496,24 @@ output_selection_plan parse_output_settings(lua::state &l) {
       apply_fallback(result, system, plan.omitted_unbuilt, l);
   plan.selected = std::move(result);
   return plan;
+}
+
+void validate_output_settings(lua::state &config) {
+  // A primary explicitly requested but impossible in this build must not
+  // silently replace a working widget with a secondary or fallback output.
+  auto requested = output_backend_setting.get(config);
+  apply_legacy_hints(requested, config);
+  const bool has_supported_primary = std::any_of(
+      PRIMARY_OUTPUTS.begin(), PRIMARY_OUTPUTS.end(),
+      [&](auto type) { return requested.contains(type) && is_built(type); });
+  for (auto type : requested) {
+    if (!is_built(type) &&
+        !(has_supported_primary &&
+          std::find(PRIMARY_OUTPUTS.begin(), PRIMARY_OUTPUTS.end(), type) !=
+              PRIMARY_OUTPUTS.end())) {
+      USER_ERR("output '{}' is not supported in this build", type);
+    }
+  }
 }
 
 // Resolves which output backends conky should drive, combining (in order) the

@@ -30,7 +30,11 @@
 #ifndef _TEMPLATE_H
 #define _TEMPLATE_H
 
-char *find_and_replace_templates(const char *);
+namespace lua {
+class state;
+}
+
+char *find_and_replace_templates(const char *, lua::state &, bool strict);
 int text_contains_templates(const char *);
 
 #endif /* _TEMPLATE_H */

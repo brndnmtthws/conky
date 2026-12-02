@@ -58,6 +58,7 @@
 #include <cstring>
 #include <ctime>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -369,14 +370,18 @@ display_output_wayland::display_output_wayland()
 }
 
 static int epoll_fd = -1;
-static bool configured_epoll = false;
 static epoll_event ep[1];
 
 struct window;
 static window *global_window;
 static wl_display *global_display;
 
+struct wayland_connection;
+static std::unique_ptr<wayland_connection> active_connection,
+    pending_connection;
+
 struct window {
+  wayland_connection *connection;
   rect<size_t> rectangle;
   wl_shm *shm;
   wl_surface *surface;
@@ -421,6 +426,7 @@ struct window {
 };
 
 struct wayland_output_info {
+  wayland_connection *connection;
   uint32_t registry_name = 0;
   wl_output *output = nullptr;
   zxdg_output_v1 *xdg_output = nullptr;
@@ -433,24 +439,32 @@ struct wayland_output_info {
   bool unavailable = false;
 };
 
-struct {
-  wl_registry *registry;
-  wl_compositor *compositor;
-  wl_shm *shm;
-  wl_seat *seat;
-  wl_pointer *pointer;
+// Registry callbacks receive this connection explicitly, including while a
+// candidate's unbuffered surface is being configured alongside the live one.
+struct wayland_connection {
+  wl_display *display = nullptr;
+  int epoll = -1;
+  wl_registry *registry = nullptr;
+  wl_compositor *compositor = nullptr;
+  wl_shm *shm = nullptr;
+  wl_seat *seat = nullptr;
+  wl_pointer *pointer = nullptr;
+  window *view = nullptr;
+  bool closed = false;
   std::vector<std::unique_ptr<wayland_output_info>> outputs;
   wayland_output_info *selected_output = nullptr;
   std::string output_selector;
   std::string preferred_output_name;
   bool update_outputs = true;
   bool use_layer_shell = false;
-  zxdg_output_manager_v1 *xdg_output_manager;
-  xdg_wm_base *shell;
-  zwlr_layer_shell_v1 *layer_shell;
-  wp_viewporter *viewporter;
-  wp_fractional_scale_manager_v1 *fractional_scale_manager;
-} wl_globals;
+  zxdg_output_manager_v1 *xdg_output_manager = nullptr;
+  xdg_wm_base *shell = nullptr;
+  zwlr_layer_shell_v1 *layer_shell = nullptr;
+  wp_viewporter *viewporter = nullptr;
+  wp_fractional_scale_manager_v1 *fractional_scale_manager = nullptr;
+
+  ~wayland_connection();
+};
 
 static void xdg_wm_base_ping(void *data, xdg_wm_base *shell, uint32_t serial) {
   xdg_wm_base_pong(shell, serial);
@@ -478,19 +492,21 @@ static void output_mode(void *data, wl_output *wl_output, uint32_t flags,
   // wl_output v1 has no done event.
   if (wl_output_get_version(wl_output) == 1) {
     info.ready = true;
-    wl_globals.update_outputs = true;
+    info.connection->update_outputs = true;
   }
 }
 
 #ifdef WL_OUTPUT_DONE_SINCE_VERSION
 static void output_done(void *data, wl_output *wl_output) {
-  static_cast<wayland_output_info *>(data)->ready = true;
-  wl_globals.update_outputs = true;
+  auto &info = *static_cast<wayland_output_info *>(data);
+  info.ready = true;
+  info.connection->update_outputs = true;
 }
 #endif
 
-static wayland_output_info *find_output_info(wl_output *output) {
-  for (auto &info : wl_globals.outputs) {
+static wayland_output_info *find_output_info(
+    const wayland_connection &connection, wl_output *output) {
+  for (auto &info : connection.outputs) {
     if (info && info->output == output) { return info.get(); }
   }
   return nullptr;
@@ -503,11 +519,11 @@ static bool output_available(const wayland_output_info &info) {
 static void update_window_output_scale(window *win) {
   if (win->has_preferred_scale) { return; }
   int scale = 1;
-  if (wl_globals.selected_output != nullptr) {
-    scale = wl_globals.selected_output->geometry.scale;
+  if (win->connection->selected_output != nullptr) {
+    scale = win->connection->selected_output->geometry.scale;
   } else {
     for (auto *output : win->entered_outputs) {
-      if (const auto *info = find_output_info(output)) {
+      if (const auto *info = find_output_info(*win->connection, output)) {
         scale = std::max(scale, info->geometry.scale);
       }
     }
@@ -522,7 +538,7 @@ static void surface_enter(void *data, wl_surface *surface, wl_output *output) {
                 output) == win->entered_outputs.end()) {
     win->entered_outputs.push_back(output);
   }
-  wl_globals.update_outputs = true;
+  win->connection->update_outputs = true;
 }
 
 static void surface_leave(void *data, wl_surface *surface, wl_output *output) {
@@ -531,7 +547,7 @@ static void surface_leave(void *data, wl_surface *surface, wl_output *output) {
   auto &entered = win->entered_outputs;
   entered.erase(std::remove(entered.begin(), entered.end(), output),
                 entered.end());
-  wl_globals.update_outputs = true;
+  win->connection->update_outputs = true;
 }
 
 static const wl_surface_listener surface_listener = {
@@ -595,7 +611,7 @@ static void logical_output_done(void *data, zxdg_output_v1 *) {
   auto &info = *static_cast<wayland_output_info *>(data);
   info.geometry.logical_position = info.pending_logical_position;
   info.geometry.logical_size = info.pending_logical_size;
-  wl_globals.update_outputs = true;
+  info.connection->update_outputs = true;
 }
 
 static void logical_output_name(void *data, zxdg_output_v1 *,
@@ -615,6 +631,7 @@ static const zxdg_output_v1_listener logical_output_listener = {
     logical_output_name, logical_output_description};
 
 static void bind_logical_output(wayland_output_info &info) {
+  auto &wl_globals = *info.connection;
   if (wl_globals.xdg_output_manager == nullptr) { return; }
   info.xdg_output = zxdg_output_manager_v1_get_xdg_output(
       wl_globals.xdg_output_manager, info.output);
@@ -628,7 +645,7 @@ static void fractional_scale_preferred(void *data,
   auto *win = static_cast<window *>(data);
   win->has_preferred_scale = true;
   win->pending_scale = static_cast<float>(scale) / 120.0f;
-  need_to_update = 1;
+  if (win->connection == active_connection.get()) { need_to_update = 1; }
   LOG_TRACE("received fractional scale event: {}/120", scale);
 }
 
@@ -641,9 +658,10 @@ extern const wl_seat_listener seat_listener;
 
 void registry_handle_global(void *data, wl_registry *registry, uint32_t name,
                             const char *interface, uint32_t version) {
+  auto &wl_globals = *static_cast<wayland_connection *>(data);
   if (strcmp(interface, "wl_compositor") == 0) {
-    wl_globals.compositor = static_cast<wl_compositor *>(
-        wl_registry_bind(registry, name, &wl_compositor_interface, 3));
+    wl_globals.compositor = static_cast<wl_compositor *>(wl_registry_bind(
+        registry, name, &wl_compositor_interface, std::min(version, 3u)));
   } else if (strcmp(interface, "wl_shm") == 0) {
     wl_globals.shm = static_cast<wl_shm *>(
         wl_registry_bind(registry, name, &wl_shm_interface, 1));
@@ -651,7 +669,9 @@ void registry_handle_global(void *data, wl_registry *registry, uint32_t name,
     wl_globals.seat = static_cast<wl_seat *>(
         wl_registry_bind(registry, name, &wl_seat_interface, 1));
 #ifdef BUILD_MOUSE_EVENTS
-    wl_seat_add_listener(wl_globals.seat, &seat_listener, nullptr);
+    if (wl_globals.seat) {
+      wl_seat_add_listener(wl_globals.seat, &seat_listener, data);
+    }
 #endif /* BUILD_MOUSE_EVENTS */
   } else if (strcmp(interface, "wl_output") == 0) {
     constexpr uint32_t max_output_version =
@@ -666,9 +686,11 @@ void registry_handle_global(void *data, wl_registry *registry, uint32_t name,
 #endif
     uint32_t bind_version = std::min(version, max_output_version);
     auto info = std::make_unique<wayland_output_info>();
+    info->connection = &wl_globals;
     info->registry_name = name;
     info->output = static_cast<wl_output *>(
         wl_registry_bind(registry, name, &wl_output_interface, bind_version));
+    if (!info->output) { return; }
     wl_output_add_listener(info->output, &output_listener, info.get());
     bind_logical_output(*info);
     wl_globals.outputs.push_back(std::move(info));
@@ -682,7 +704,10 @@ void registry_handle_global(void *data, wl_registry *registry, uint32_t name,
   } else if (strcmp(interface, "xdg_wm_base") == 0) {
     wl_globals.shell = static_cast<xdg_wm_base *>(
         wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
-    xdg_wm_base_add_listener(wl_globals.shell, &xdg_wm_base_listener, nullptr);
+    if (wl_globals.shell) {
+      xdg_wm_base_add_listener(wl_globals.shell, &xdg_wm_base_listener,
+                               nullptr);
+    }
   } else if (strcmp(interface, "zwlr_layer_shell_v1") == 0) {
     wl_globals.layer_shell = static_cast<zwlr_layer_shell_v1 *>(
         wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, 1));
@@ -711,16 +736,17 @@ static void destroy_wayland_output(const wayland_output_info &info) {
 
 void registry_handle_global_remove(void *data, wl_registry *registry,
                                    uint32_t name) {
+  auto &wl_globals = *static_cast<wayland_connection *>(data);
   auto &outputs = wl_globals.outputs;
   for (auto it = outputs.begin(); it != outputs.end(); ++it) {
     if ((*it)->registry_name == name) {
       wl_output *removed = (*it)->output;
       if (wl_globals.selected_output == it->get()) {
         wl_globals.selected_output = nullptr;
-        global_window->surface_closed = true;
+        if (wl_globals.view) { wl_globals.view->surface_closed = true; }
       }
-      if (global_window != nullptr && removed != nullptr) {
-        auto &entered = global_window->entered_outputs;
+      if (wl_globals.view != nullptr && removed != nullptr) {
+        auto &entered = wl_globals.view->entered_outputs;
         entered.erase(std::remove(entered.begin(), entered.end(), removed),
                       entered.end());
       }
@@ -732,25 +758,16 @@ void registry_handle_global_remove(void *data, wl_registry *registry,
   }
 }
 
-static void clear_wayland_outputs() {
-  for (auto &info : wl_globals.outputs) { destroy_wayland_output(*info); }
-  wl_globals.outputs.clear();
-  wl_globals.selected_output = nullptr;
-}
-
-static void reset_wayland_connection();
-
 static const wl_registry_listener registry_listener = {
     registry_handle_global, registry_handle_global_remove};
 
-window *window_create(wl_shm *shm, int width, int height);
-
-static void window_create_surface(window *win);
+static window *window_create(wayland_connection &connection);
+static bool window_create_surface(window *win);
 static void window_destroy_surface(window *win);
 
 void window_resize(window *window, int width, int height);
 
-void window_allocate_buffer(window *window);
+static bool window_allocate_buffer(window *window);
 
 void window_destroy(window *window);
 
@@ -760,9 +777,9 @@ void window_get_width_height(window *window, int *w, int *h);
 
 // Layer surfaces are passive unless Conky has a Lua mouse hook. Leave
 // toplevels alone so the compositor can still focus and move them.
-static bool layer_surface_needs_input() {
+static bool layer_surface_needs_input([[maybe_unused]] lua::state &config) {
 #ifdef BUILD_MOUSE_EVENTS
-  return !conky::lua_mouse_hook.get(*state).empty();
+  return !conky::lua_mouse_hook.get(config).empty();
 #else
   return false;
 #endif
@@ -775,15 +792,15 @@ static bool layer_surface_needs_input() {
 /// layer. Otherwise the window type decides: desktop widgets sit on the
 /// background, docks below regular windows, and panels above them; everything
 /// else keeps the historical bottom layer.
-static zwlr_layer_shell_v1_layer layer_for_window() {
-  uint16_t hints = own_window_hints.get(*state);
+static zwlr_layer_shell_v1_layer layer_for_window(lua::state &config) {
+  uint16_t hints = own_window_hints.get(config);
   if (TEST_HINT(hints, window_hints::ABOVE)) {
     return ZWLR_LAYER_SHELL_V1_LAYER_TOP;
   }
   if (TEST_HINT(hints, window_hints::BELOW)) {
     return ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
   }
-  switch (own_window_type.get(*state)) {
+  switch (own_window_type.get(config)) {
     case window_type::DESKTOP:
       return ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND;
     case window_type::PANEL:
@@ -853,6 +870,7 @@ static std::map<wl_pointer *, vec2<size_t>> last_known_positions{};
 static void on_pointer_enter(void *data, wl_pointer *pointer,
                              std::uint32_t serial, wl_surface *surface,
                              wl_fixed_t surface_x, wl_fixed_t surface_y) {
+  if (data != active_connection.get()) { return; }
   auto *w = global_window;
   if (w == nullptr) { return; }
 
@@ -867,6 +885,7 @@ static void on_pointer_enter(void *data, wl_pointer *pointer,
 
 static void on_pointer_leave(void *data, wl_pointer *pointer,
                              std::uint32_t serial, wl_surface *surface) {
+  if (data != active_connection.get()) { return; }
   auto *w = global_window;
   if (w == nullptr) { return; }
 
@@ -880,6 +899,7 @@ static void on_pointer_leave(void *data, wl_pointer *pointer,
 static void on_pointer_motion(void *data, wl_pointer *pointer,
                               std::uint32_t _time, wl_fixed_t surface_x,
                               wl_fixed_t surface_y) {
+  if (data != active_connection.get()) { return; }
   auto *w = global_window;
   if (w == nullptr) { return; }
 
@@ -895,6 +915,7 @@ static void on_pointer_motion(void *data, wl_pointer *pointer,
 static void on_pointer_button(void *data, wl_pointer *pointer,
                               std::uint32_t serial, std::uint32_t time,
                               std::uint32_t button, std::uint32_t state) {
+  if (data != active_connection.get()) { return; }
   auto *w = global_window;
   if (w == nullptr) { return; }
 
@@ -923,7 +944,7 @@ static void on_pointer_button(void *data, wl_pointer *pointer,
 
 void on_pointer_axis(void *data, wl_pointer *pointer, std::uint32_t time,
                      std::uint32_t axis, wl_fixed_t value) {
-  if (value == 0) return;
+  if (value == 0 || data != active_connection.get()) { return; }
 
   auto *w = global_window;
   if (w == nullptr) { return; }
@@ -962,6 +983,7 @@ static const wl_pointer_listener pointer_listener = {
 
 static void seat_capability_listener(void *data, wl_seat *seat,
                                      uint32_t capability_int) {
+  auto &wl_globals = *static_cast<wayland_connection *>(data);
   wl_seat_capability capabilities =
       static_cast<wl_seat_capability>(capability_int);
   if (wl_globals.seat == seat) {
@@ -969,7 +991,9 @@ static void seat_capability_listener(void *data, wl_seat *seat,
     if (has_pointer && wl_globals.pointer == nullptr) {
       wl_globals.pointer = wl_seat_get_pointer(seat);
 
-      wl_pointer_add_listener(wl_globals.pointer, &pointer_listener, nullptr);
+      if (wl_globals.pointer) {
+        wl_pointer_add_listener(wl_globals.pointer, &pointer_listener, data);
+      }
     } else if (!has_pointer && wl_globals.pointer != nullptr) {
       last_known_positions.erase(wl_globals.pointer);
       wl_pointer_destroy(wl_globals.pointer);
@@ -986,67 +1010,84 @@ const wl_seat_listener seat_listener = {
 };
 #endif /* BUILD_MOUSE_EVENTS */
 
-static void reset_wayland_connection() {
-  wl_globals.output_selector.clear();
-  wl_globals.preferred_output_name.clear();
-  wl_globals.update_outputs = true;
-  wl_globals.use_layer_shell = false;
-  clear_wayland_outputs();
-  if (wl_globals.xdg_output_manager != nullptr) {
-    zxdg_output_manager_v1_destroy(wl_globals.xdg_output_manager);
-    wl_globals.xdg_output_manager = nullptr;
+wayland_connection::~wayland_connection() {
+  if (view) { window_destroy(view); }
+  for (const auto &info : outputs) { destroy_wayland_output(*info); }
+  if (xdg_output_manager) {
+    zxdg_output_manager_v1_destroy(xdg_output_manager);
   }
 #ifdef BUILD_MOUSE_EVENTS
-  if (wl_globals.pointer != nullptr) {
-    wl_pointer_destroy(wl_globals.pointer);
-    wl_globals.pointer = nullptr;
+  if (pointer) {
+    last_known_positions.erase(pointer);
+    wl_pointer_destroy(pointer);
   }
-  last_known_positions.clear();
 #endif
-  if (wl_globals.seat != nullptr) {
-    wl_seat_destroy(wl_globals.seat);
-    wl_globals.seat = nullptr;
+  if (seat) { wl_seat_destroy(seat); }
+  if (fractional_scale_manager) {
+    wp_fractional_scale_manager_v1_destroy(fractional_scale_manager);
   }
-  if (wl_globals.fractional_scale_manager != nullptr) {
-    wp_fractional_scale_manager_v1_destroy(wl_globals.fractional_scale_manager);
-    wl_globals.fractional_scale_manager = nullptr;
-  }
-  if (wl_globals.viewporter != nullptr) {
-    wp_viewporter_destroy(wl_globals.viewporter);
-    wl_globals.viewporter = nullptr;
-  }
-  if (wl_globals.layer_shell != nullptr) {
-    zwlr_layer_shell_v1_destroy(wl_globals.layer_shell);
-    wl_globals.layer_shell = nullptr;
-  }
-  if (wl_globals.shell != nullptr) {
-    xdg_wm_base_destroy(wl_globals.shell);
-    wl_globals.shell = nullptr;
-  }
-  if (wl_globals.shm != nullptr) {
-    wl_shm_destroy(wl_globals.shm);
-    wl_globals.shm = nullptr;
-  }
-  if (wl_globals.compositor != nullptr) {
-    wl_compositor_destroy(wl_globals.compositor);
-    wl_globals.compositor = nullptr;
-  }
-  if (wl_globals.registry != nullptr) {
-    wl_registry_destroy(wl_globals.registry);
-    wl_globals.registry = nullptr;
-  }
-  if (global_display != nullptr) {
-    wl_display_disconnect(global_display);
-    global_display = nullptr;
-  }
-  if (epoll_fd >= 0) {
-    close(epoll_fd);
-    epoll_fd = -1;
-  }
-  configured_epoll = false;
+  if (viewporter) { wp_viewporter_destroy(viewporter); }
+  if (layer_shell) { zwlr_layer_shell_v1_destroy(layer_shell); }
+  if (shell) { xdg_wm_base_destroy(shell); }
+  if (shm) { wl_shm_destroy(shm); }
+  if (compositor) { wl_compositor_destroy(compositor); }
+  if (registry) { wl_registry_destroy(registry); }
+  if (display) { wl_display_disconnect(display); }
+  if (epoll >= 0) { close(epoll); }
 }
 
-static wayland_output_info *find_target_output() {
+// A dead or wedged compositor must not leave the old runtime stuck waiting
+// for a candidate. Only dispatch callbacks owned by the candidate here.
+template <typename Done>
+static bool wait_for_setup(wl_display *display, Done done) {
+  using namespace std::chrono;
+  const auto deadline = steady_clock::now() + seconds(2);
+  while (!done()) {
+    if (steady_clock::now() >= deadline) { return false; }
+    if (wl_display_dispatch_pending(display) < 0) { return false; }
+    if (done()) { break; }
+    if (wl_display_prepare_read(display) != 0) { continue; }
+    pollfd fd{wl_display_get_fd(display), POLLIN, 0};
+    if (wl_display_flush(display) < 0) {
+      if (errno != EAGAIN) {
+        wl_display_cancel_read(display);
+        return false;
+      }
+      fd.events |= POLLOUT;
+    }
+    const auto left =
+        std::chrono::ceil<milliseconds>(deadline - steady_clock::now()).count();
+    const auto ready = left > 0 ? poll(&fd, 1, static_cast<int>(left)) : 0;
+    if (ready > 0 && (fd.revents & POLLIN) &&
+        !(fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+      if (wl_display_read_events(display) < 0) { return false; }
+      continue;
+    }
+    wl_display_cancel_read(display);
+    if (ready > 0 && !(fd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+      continue;
+    }
+    if (ready < 0 && errno == EINTR) { continue; }
+    return false;
+  }
+  return wl_display_get_error(display) == 0;
+}
+
+static bool sync_setup(wl_display *display) {
+  auto *callback = wl_display_sync(display);
+  if (!callback) { return false; }
+  static constexpr wl_callback_listener listener{
+      [](void *data, wl_callback *, uint32_t) {
+        *static_cast<bool *>(data) = true;
+      }};
+  bool done = false;
+  wl_callback_add_listener(callback, &listener, &done);
+  const bool result = wait_for_setup(display, [&] { return done; });
+  wl_callback_destroy(callback);
+  return result;
+}
+
+static wayland_output_info *find_target_output(wayland_connection &wl_globals) {
   if (!wl_globals.preferred_output_name.empty()) {
     for (const auto &info : wl_globals.outputs) {
       if (output_available(*info) &&
@@ -1066,27 +1107,42 @@ static wayland_output_info *find_target_output() {
   return nullptr;
 }
 
-static void mount_layer_surface(window *win, wayland_output_info *target) {
-  window_create_surface(win);
-  const std::string namespace_str = own_window_namespace.get(*state);
+static bool mount_layer_surface(window *win, wayland_output_info *target,
+                                lua::state &config) {
+  auto &wl_globals = *win->connection;
+  if (!window_create_surface(win)) {
+    window_destroy_surface(win);
+    return false;
+  }
+  const std::string namespace_str = own_window_namespace.get(config);
   win->shell = conky::create_shell_surface<conky::layer_shell_surface>({
-      [] {
+      [win] {
+        auto &wl_globals = *win->connection;
         // A layer surface's output cannot be changed. Defer replacing it:
         // this callback can run while a draw is waiting for a buffer release.
         if (wl_globals.selected_output != nullptr) {
           wl_globals.selected_output->unavailable = true;
         }
-        global_window->surface_closed = true;
+        win->surface_closed = true;
+        if (&wl_globals != active_connection.get()) {
+          wl_globals.closed = true;
+        }
       },
       win->surface,
       wl_globals.layer_shell,
       target != nullptr ? target->output : nullptr,
-      static_cast<uint32_t>(layer_for_window()),
+      static_cast<uint32_t>(layer_for_window(config)),
       namespace_str.c_str(),
   });
+  if (!win->shell->valid()) {
+    window_destroy_surface(win);
+    return false;
+  }
   win->shell->set_size(win->rectangle.width(), win->rectangle.height());
-  window_update_struts(win, win->rectangle.width(), win->rectangle.height());
-  if (!layer_surface_needs_input()) {
+  if (win->connection == active_connection.get()) {
+    window_update_struts(win, win->rectangle.width(), win->rectangle.height());
+  }
+  if (!layer_surface_needs_input(config)) {
     // A null region means the default (infinite) input region, not empty.
     if (auto *region = wl_compositor_create_region(wl_globals.compositor)) {
       wl_surface_set_input_region(win->surface, region);
@@ -1096,9 +1152,11 @@ static void mount_layer_surface(window *win, wayland_output_info *target) {
     }
   }
   wl_surface_commit(win->surface);
+  return true;
 }
 
 static void sync_window_outputs(window *win) {
+  auto &wl_globals = *win->connection;
   const bool outputs_changed = std::exchange(wl_globals.update_outputs, false);
   if (outputs_changed || win->surface_closed) {
     const wayland_output_info *fallback = nullptr;
@@ -1109,7 +1167,7 @@ static void sync_window_outputs(window *win) {
       }
     }
     if (wl_globals.use_layer_shell) {
-      auto *target = find_target_output();
+      auto *target = find_target_output(wl_globals);
       if (win->surface_closed || target != wl_globals.selected_output) {
         window_destroy_surface(win);
       }
@@ -1119,13 +1177,13 @@ static void sync_window_outputs(window *win) {
           outputs_changed || wl_globals.selected_output != nullptr;
       wl_globals.selected_output = target;
       if (win->surface == nullptr && fallback != nullptr && retry) {
-        mount_layer_surface(win, target);
+        mount_layer_surface(win, target, *state);
       }
     }
     const auto *area = wl_globals.selected_output;
     for (auto *output : win->entered_outputs) {
       if (area != nullptr) { break; }
-      if (auto *info = find_output_info(output);
+      if (auto *info = find_output_info(wl_globals, output);
           info != nullptr && output_available(*info)) {
         area = info;
       }
@@ -1142,39 +1200,28 @@ static void sync_window_outputs(window *win) {
   }
 }
 
-bool display_output_wayland::initialize() {
-  if (global_window != nullptr) {
-    window_destroy(global_window);
-    global_window = nullptr;
-  }
-  reset_wayland_connection();
-  epoll_fd = epoll_create1(0);
-  if (epoll_fd < 0) {
-    LOG_ERROR("epoll_create failed: {}", strerror(errno));
-    return false;
-  }
-  auto disp_spec = parse_wayland_display(display_name.get(*state));
+static std::unique_ptr<wayland_connection> prepare_wayland(lua::state &config,
+                                                           bool startup) {
+  auto candidate = std::make_unique<wayland_connection>();
+  auto &wl_globals = *candidate;
+  auto disp_spec = parse_wayland_display(display_name.get(config));
   const char *socket =
       disp_spec.socket_name.empty() ? nullptr : disp_spec.socket_name.c_str();
-  global_display = wl_display_connect(socket);
-  if (!global_display) {
-    if (socket != nullptr) {
-      LOG_ERROR("wl_display_connect('{}') failed: {}", socket, strerror(errno));
-    } else {
-      LOG_ERROR("wl_display_connect failed: {}", strerror(errno));
-    }
-    reset_wayland_connection();
-    return false;
+  wl_globals.display = wl_display_connect(socket);
+  if (!wl_globals.display) {
+    LOG_ERROR("cannot connect to Wayland display '{}': {}",
+              socket ? socket : "(default)", strerror(errno));
+    return nullptr;
   }
 
-  wl_globals.registry = wl_display_get_registry(global_display);
-  wl_registry_add_listener(wl_globals.registry, &registry_listener, NULL);
-
-  // The first roundtrip binds globals, the second reads output metadata.
-  if (wl_display_roundtrip(global_display) < 0 ||
-      wl_display_roundtrip(global_display) < 0) {
-    reset_wayland_connection();
-    return false;
+  wl_globals.registry = wl_display_get_registry(wl_globals.display);
+  if (!wl_globals.registry ||
+      wl_registry_add_listener(wl_globals.registry, &registry_listener,
+                               &wl_globals) < 0 ||
+      !sync_setup(wl_globals.display) || !sync_setup(wl_globals.display) ||
+      !wl_globals.compositor || !wl_globals.shm) {
+    LOG_ERROR("Wayland display did not provide a compositor and shared memory");
+    return nullptr;
   }
 
   // An own_window of normal/utility type becomes a regular compositor-managed
@@ -1182,15 +1229,15 @@ bool display_output_wayland::initialize() {
   // a layer surface, falling back to an xdg toplevel when the compositor lacks
   // wlr-layer-shell. own_window_hints that only a layer surface can satisfy
   // (below/above/sticky) also force the layer path.
-  window_type type = own_window_type.get(*state);
-  uint16_t hints = own_window_hints.get(*state);
+  window_type type = own_window_type.get(config);
+  uint16_t hints = own_window_hints.get(config);
   bool ordinary_role =
       type == window_type::NORMAL || type == window_type::UTILITY;
   bool force_layer_stacking = TEST_HINT(hints, window_hints::BELOW) ||
                               TEST_HINT(hints, window_hints::ABOVE);
   bool force_layer_sticky = TEST_HINT(hints, window_hints::STICKY);
   auto shell_policy = conky::choose_wayland_shell(
-      own_window.get(*state),
+      own_window.get(config),
       ordinary_role
           ? (type == window_type::NORMAL ? conky::wayland_window_role::NORMAL
                                          : conky::wayland_window_role::UTILITY)
@@ -1207,8 +1254,7 @@ bool display_output_wayland::initialize() {
       LOG_WARNING(
           "Wayland: neither xdg-shell nor wlr-layer-shell is available");
     }
-    reset_wayland_connection();
-    return false;
+    return nullptr;
   }
 
   wl_globals.use_layer_shell = use_layer_shell;
@@ -1223,7 +1269,7 @@ bool display_output_wayland::initialize() {
     }
   }
   if (!wl_globals.output_selector.empty()) {
-    if (auto *target = find_target_output()) {
+    if (auto *target = find_target_output(wl_globals)) {
       LOG_DEBUG("Wayland: selected output '{}' ({})", target->name,
                 target->description);
     } else {
@@ -1280,45 +1326,91 @@ bool display_output_wayland::initialize() {
     }
   }
 
-  global_window = window_create(wl_globals.shm, 1, 1);
-  if (!use_layer_shell) {
-    window_create_surface(global_window);
-    global_window->shell =
-        conky::create_shell_surface<conky::xdg_shell_surface>({
-            [] { g_sigterm_pending = 1; },
-            global_window->surface,
-            wl_globals.shell,
-            own_window_title.get(*state),
-            own_window_class.get(*state),
-        });
-    global_window->shell->set_size(global_window->rectangle.width(),
-                                   global_window->rectangle.height());
-    wl_surface_commit(global_window->surface);
+  auto *view = wl_globals.view = window_create(wl_globals);
+  if (use_layer_shell) {
+    wl_globals.selected_output = find_target_output(wl_globals);
+    const bool has_output = std::any_of(
+        wl_globals.outputs.begin(), wl_globals.outputs.end(),
+        [](const auto &output) { return output_available(*output); });
+    if (has_output) {
+      if (!mount_layer_surface(view, wl_globals.selected_output, config)) {
+        return nullptr;
+      }
+    } else if (!startup) {
+      LOG_ERROR("Wayland compositor has no output for the replacement surface");
+      return nullptr;
+    }
+  } else {
+    if (!window_create_surface(view)) { return nullptr; }
+    view->shell = conky::create_shell_surface<conky::xdg_shell_surface>({
+        [connection = candidate.get()] {
+          connection->closed = true;
+          if (connection == active_connection.get()) { g_sigterm_pending = 1; }
+        },
+        view->surface,
+        wl_globals.shell,
+        own_window_title.get(config),
+        own_window_class.get(config),
+    });
+    if (!view->shell->valid()) { return nullptr; }
+    view->shell->set_size(view->rectangle.width(), view->rectangle.height());
+    wl_surface_commit(view->surface);
+  }
+  // An unbuffered configure must complete before replacing the live output.
+  if (view->shell && (!wait_for_setup(wl_globals.display, [&] {
+        return wl_globals.closed || view->shell->configured();
+      }) || wl_globals.closed)) {
+    LOG_ERROR("Wayland compositor did not configure the replacement surface");
+    return nullptr;
+  }
+  update_window_output_scale(view);
+  view->scale = view->pending_scale;
+  if (!window_allocate_buffer(view) || !sync_setup(wl_globals.display) ||
+      wl_globals.closed || view->surface_closed) {
+    LOG_ERROR("cannot allocate the initial Wayland surface buffers");
+    return nullptr;
   }
 
-  sync_window_outputs(global_window);
-  if (wl_display_roundtrip(global_display) < 0) {
-    window_destroy(global_window);
-    global_window = nullptr;
-    reset_wayland_connection();
-    return false;
+  wl_globals.epoll = epoll_create1(EPOLL_CLOEXEC);
+  epoll_event event{};
+  event.events = EPOLLIN | EPOLLERR | EPOLLHUP | EPOLLET;
+  if (wl_globals.epoll < 0 ||
+      epoll_ctl(wl_globals.epoll, EPOLL_CTL_ADD,
+                wl_display_get_fd(wl_globals.display), &event) < 0) {
+    LOG_ERROR("cannot monitor the Wayland display: {}", strerror(errno));
+    return nullptr;
   }
-  sync_window_outputs(global_window);
+  return candidate;
+}
 
+bool wayland_prepare_reload(lua::state &config) {
+  pending_connection = prepare_wayland(config, false);
+  return pending_connection != nullptr;
+}
+
+void wayland_cancel_reload() { pending_connection.reset(); }
+
+bool display_output_wayland::initialize() {
+  active_connection = pending_connection ? std::move(pending_connection)
+                                         : prepare_wayland(*state, true);
+  if (!active_connection) { return false; }
+  global_window = active_connection->view;
+  global_display = active_connection->display;
+  epoll_fd = active_connection->epoll;
+  sync_window_outputs(global_window);
 #ifdef BUILD_IMLIB2
-  /* There is no X11 drawable to hand imlib2, so images are composited onto the
-   * cairo surface of this output (see cimlib_render_cairo). */
+  // Wayland composites images onto a Cairo surface, not an X drawable.
   cimlib_init_cpu();
-#endif /* BUILD_IMLIB2 */
+#endif
 
   wayland_create_window();
   return true;
 }
 
-typedef void (*display_global_handler_t)(wl_display *display, uint32_t name,
-                                         const char *interface,
-                                         uint32_t version, void *data);
-typedef void (*display_output_handler_t)(wl_output *output, void *data);
+// Per-connection draw state used by the rest of the rendering implementation.
+// The active display owns the singleton render state; a candidate owns its own
+// wayland_connection until it is adopted at the commit point.
+#define wl_globals (*active_connection)
 
 bool display_output_wayland::shutdown() { return false; }
 
@@ -1343,18 +1435,6 @@ bool display_output_wayland::main_loop_wait(double t) {
   const bool render_queued = need_to_update != 0;
   if (render_queued) { t = 0.0; }
   int ms = t * 1000;
-
-  /* add fd to epoll set the first time around */
-  if (!configured_epoll) {
-    ep[0].events = EPOLLIN | EPOLLERR | EPOLLHUP | EPOLLET;
-    ep[0].data.ptr = nullptr;
-    if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, wl_display_get_fd(global_display),
-                  &ep[0]) == -1) {
-      SYSTEM_ERR("unable to setup epoll for wayland display fd");
-      return false;
-    }
-    configured_epoll = true;
-  }
 
   /* wait for Wayland event or timeout */
   int ep_count = epoll_wait(epoll_fd, ep, ARRAY_LENGTH(ep), ms);
@@ -1451,11 +1531,10 @@ bool display_output_wayland::main_loop_wait(double t) {
 void display_output_wayland::sigterm_cleanup() {}
 
 void display_output_wayland::cleanup() {
-  if (global_window != nullptr) {
-    window_destroy(global_window);
-    global_window = nullptr;
-  }
-  reset_wayland_connection();
+  global_window = nullptr;
+  global_display = nullptr;
+  epoll_fd = -1;
+  active_connection.reset();
 #ifdef BUILD_IMLIB2
   cimlib_deinit();
 #endif /* BUILD_IMLIB2 */
@@ -1745,11 +1824,6 @@ static void shm_surface_data_destroy(void *p) {
   wl_buffer_destroy(data->buffer);
 
   if (data->pool) { shm_pool_destroy(data->pool); }
-
-  // Make sure the wayland server knows about the buffer destroy and the pool
-  // destroy.
-  wl_display_roundtrip(global_display);
-
   delete data;
 }
 
@@ -1990,11 +2064,11 @@ static bool window_allocate_shm_buffers(window *window) {
   return true;
 }
 
-void window_allocate_buffer(window *window) {
+static bool window_allocate_buffer(window *window) {
   assert(window->shm != nullptr);
 
   float scale = window->scale;
-  if (!window_allocate_shm_buffers(window)) return;
+  if (!window_allocate_shm_buffers(window)) { return false; }
 
   int stride = stride_for_shm_surface(&window->rectangle, scale);
   int length = data_length_for_shm_surface(&window->rectangle, scale);
@@ -2009,6 +2083,10 @@ void window_allocate_buffer(window *window) {
       [](auto it) {
         if (it) cairo_surface_destroy(it);
       });
+  if (cairo_surface_status(window->cairo_surface.get()) !=
+      CAIRO_STATUS_SUCCESS) {
+    return false;
+  }
 
   cairo_surface_set_device_scale(window->cairo_surface.get(), scale, scale);
 
@@ -2016,39 +2094,48 @@ void window_allocate_buffer(window *window) {
       cairo_create(window->cairo_surface.get()), [](auto it) {
         if (it) cairo_destroy(it);
       });
+  if (cairo_status(window->cr.get()) != CAIRO_STATUS_SUCCESS) { return false; }
   window->layout = pango_cairo_create_layout(window->cr.get());
   window->pango_context = pango_cairo_create_context(window->cr.get());
+  return true;
 }
 
-window *window_create(wl_shm *shm, int width, int height) {
-  auto *result = new window();
-
+static window *window_create(wayland_connection &connection) {
+  auto *result = new window{};
+  result->connection = &connection;
   result->rectangle.set_pos(vec2<size_t>::Zero());
-  result->rectangle.set_size(width, height);
-  result->shm = shm;
-  window_allocate_buffer(result);
+  result->rectangle.set_size(1, 1);
+  result->shm = connection.shm;
   return result;
 }
 
-static void window_create_surface(window *win) {
-  auto *surface = wl_compositor_create_surface(wl_globals.compositor);
-  win->surface = surface;
+static bool window_create_surface(window *win) {
+  auto &connection = *win->connection;
+  win->surface = wl_compositor_create_surface(connection.compositor);
+  if (!win->surface ||
+      wl_surface_add_listener(win->surface, &surface_listener, win) < 0) {
+    return false;
+  }
   win->needs_first_frame = true;
-  wl_surface_add_listener(surface, &surface_listener, win);
 
   // When the compositor supports viewporter we scale via a wp_viewport
   // destination rather than wl_surface.set_buffer_scale, which lets us honour
   // fractional scales reported through wp_fractional_scale_v1.
-  if (wl_globals.viewporter != nullptr) {
-    win->viewport = wp_viewporter_get_viewport(wl_globals.viewporter, surface);
+  if (connection.viewporter != nullptr) {
+    win->viewport =
+        wp_viewporter_get_viewport(connection.viewporter, win->surface);
   }
   if (win->viewport != nullptr &&
-      wl_globals.fractional_scale_manager != nullptr) {
+      connection.fractional_scale_manager != nullptr) {
     win->fractional_scale = wp_fractional_scale_manager_v1_get_fractional_scale(
-        wl_globals.fractional_scale_manager, surface);
-    wp_fractional_scale_v1_add_listener(win->fractional_scale,
-                                        &fractional_scale_listener, win);
+        connection.fractional_scale_manager, win->surface);
+    if (!win->fractional_scale ||
+        wp_fractional_scale_v1_add_listener(
+            win->fractional_scale, &fractional_scale_listener, win) < 0) {
+      return false;
+    }
   }
+  return true;
 }
 
 void window_free_buffer(window *window) {
