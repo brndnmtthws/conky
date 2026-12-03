@@ -11,13 +11,18 @@ type HeaderProps = {
 }
 
 const sections = [
+  { href: '/documents/quick-start', label: 'Quick start' },
   { href: '/variables', label: 'Variables' },
   { href: '/config_settings', label: 'Settings' },
   { href: '/lua', label: 'Lua API' },
 ]
 
 export default function Header({ name, setDarkMode }: HeaderProps) {
-  const { pathname } = useRouter()
+  const { pathname, query } = useRouter()
+  const activePath =
+    pathname === '/documents/[slug]' && typeof query.slug === 'string'
+      ? `/documents/${query.slug}`
+      : pathname
 
   return (
     <header className="border-b border-line bg-panel/95 backdrop-blur-md">
@@ -28,13 +33,13 @@ export default function Header({ name, setDarkMode }: HeaderProps) {
           </span>
           {name}
         </Link>
-        <nav aria-label="Documentation" className="col-span-2 row-start-2 flex gap-1 pb-2 md:col-span-1 md:col-start-2 md:row-start-1 md:pb-0">
+        <nav aria-label="Documentation" className="col-span-2 row-start-2 flex flex-wrap gap-1 pb-2 md:col-span-1 md:col-start-2 md:row-start-1 md:pb-0">
           {sections.map(({ href, label }) => (
             <Link
               key={href}
               href={href}
-              aria-current={pathname === href ? 'page' : undefined}
-              className="rounded-lg px-3 py-2 text-sm font-medium text-muted hover:bg-tint hover:text-accent aria-[current=page]:bg-tint aria-[current=page]:text-accent"
+              aria-current={activePath === href ? 'page' : undefined}
+              className="whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-medium text-muted hover:bg-tint hover:text-accent aria-[current=page]:bg-tint aria-[current=page]:text-accent sm:px-3"
             >
               {label}
             </Link>

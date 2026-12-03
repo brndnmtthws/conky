@@ -7,8 +7,7 @@ import remarkParse from 'remark-parse'
 import remarkRehype from 'remark-rehype'
 import rehypeStringify from 'rehype-stringify'
 
-// DOCUMENTS_PATH is useful when you want to get the path to a specific file
-export const DOCUMENTS_PATH = path.join(process.cwd(), 'documents')
+const DOCUMENTS_PATH = path.join(process.cwd(), 'documents')
 
 // documentFilePaths is the list of all mdx files inside the DOCUMENTS_PATH directory
 export const documentFilePaths = fs
@@ -23,7 +22,6 @@ export interface DocumentData {
 }
 
 export interface Document {
-  content: string
   data: DocumentData
   filePath: string
 }
@@ -35,7 +33,6 @@ export const getDocuments = (): Document[] => {
     const data = parsed.data as DocumentData
 
     return {
-      content: parsed.content,
       data,
       filePath,
     }
@@ -70,51 +67,8 @@ export const getDocumentBySlug = async (slug: string) => {
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkRehype, {allowDangerousHtml: true})
-    // .use(rehypePrism)
     .use(rehypeStringify, {allowDangerousHtml: true})
     .process(parsed.content)
 
-  return { source: result.value, data, documentFilePath }
-}
-
-export const getNextDocumentBySlug = (slug: string) => {
-  const documents = getDocuments()
-  const currentFileName = `${slug}.mdx`
-  const currentDocument = documents.find(
-    (document) => document.filePath === currentFileName
-  )
-  if (!currentDocument) return null
-  const currentDocumentIndex = documents.indexOf(currentDocument)
-
-  const document = documents[currentDocumentIndex - 1]
-  // no prev document found
-  if (!document) return null
-
-  const nextDocumentSlug = document?.filePath.replace(/\.mdx?$/, '')
-
-  return {
-    title: document.data.title,
-    slug: nextDocumentSlug,
-  }
-}
-
-export const getPreviousDocumentBySlug = (slug: string) => {
-  const documents = getDocuments()
-  const currentFileName = `${slug}.mdx`
-  const currentDocument = documents.find(
-    (document) => document.filePath === currentFileName
-  )
-  if (!currentDocument) return null
-  const currentDocumentIndex = documents.indexOf(currentDocument)
-
-  const document = documents[currentDocumentIndex + 1]
-  // no prev document found
-  if (!document) return null
-
-  const previousDocumentSlug = document?.filePath.replace(/\.mdx?$/, '')
-
-  return {
-    title: document.data.title,
-    slug: previousDocumentSlug,
-  }
+  return { source: result.toString(), data }
 }
