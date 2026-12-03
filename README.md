@@ -1,4 +1,4 @@
-[![Linux build](https://github.com/brndnmtthws/conky/actions/workflows/build-and-test-linux.yaml/badge.svg)](https://github.com/brndnmtthws/conky/actions/workflows/build-and-test-linux.yaml) [![macOS build](https://github.com/brndnmtthws/conky/actions/workflows/build-and-test-macos.yaml/badge.svg)](https://github.com/brndnmtthws/conky/actions/workflows/build-and-test-macos.yaml) [![Docker build](https://github.com/brndnmtthws/conky/actions/workflows/docker.yaml/badge.svg)](https://github.com/brndnmtthws/conky/actions/workflows/docker.yaml) [![AppImage build](https://github.com/brndnmtthws/conky/actions/workflows/publish-appimage.yml/badge.svg)](https://github.com/brndnmtthws/conky/actions/workflows/publish-appimage.yml)
+[![CI](https://github.com/brndnmtthws/conky/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/brndnmtthws/conky/actions/workflows/ci.yaml)
 
 <p align="center"><img width="300" src="data/logo/conky-logotype-horizontal-violet.png"></p>
 
