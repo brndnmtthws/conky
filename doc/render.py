@@ -26,7 +26,6 @@ data = {
     "variables": variables,
     "lua": lua,
     "date": build_date.date().isoformat(),
-    "copyright_year": build_date.year,
 }
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape

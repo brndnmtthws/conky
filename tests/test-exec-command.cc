@@ -1,7 +1,7 @@
 /*
  * Conky, a system monitor, based on torsmo
  *
- * This file is licensed under GPLv3. See COPYING for details.
+ * This file is licensed under GPLv3. See LICENSE.md for details.
  */
 
 #include "config.h"

@@ -24,4 +24,4 @@ else(RELEASE)
     "${RELEASE_VERSION}-pre-${GIT_SHORT_SHA}")
 endif(RELEASE)
 
-set(COPYRIGHT "Copyright Brenden Matthews, et al, 2005-2026")
+set(COPYRIGHT "Copyright Brenden Matthews, et al, 2005-2027")

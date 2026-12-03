@@ -2,7 +2,7 @@
  *
  * MOC Conky integration
  *
- * Please see COPYING for details
+ * Please see LICENSE.md and LICENSE.BSD for details
  *
  * Copyright (c) 2008, Henri Häkkinen
  *
