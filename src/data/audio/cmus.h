@@ -2,7 +2,7 @@
  *
  * CMUS Conky integration
  *
- * Please see COPYING for details
+ * Please see LICENSE.md and LICENSE.BSD for details
  *
  * Copyright (c) 2011, Christian Brabandt <cb@256bit.org>
  *

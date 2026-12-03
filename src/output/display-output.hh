@@ -2,7 +2,7 @@
  *
  * Conky, a system monitor, based on torsmo
  *
- * Please see COPYING for details
+ * Please see LICENSE.md and LICENSE.BSD for details
  *
  * Copyright (C) 2018 François Revol et al.
  *

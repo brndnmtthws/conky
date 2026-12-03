@@ -5,7 +5,7 @@
  *
  * All code written since the fork of torsmo is licensed under the GPL
  *
- * Please see COPYING for details
+ * Please see LICENSE.md and LICENSE.BSD for details
  *
  * Copyright (c) 2018-2019, npyl <n.pylarinos@hotmail.com>
  *

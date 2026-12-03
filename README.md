@@ -4,7 +4,7 @@
 
 **Conky** is a free, lightweight system monitor for X, Wayland (with caveats), and macOS that renders information on your desktop or outputs to the console, a file, or HTTP.
 
-[📕 Documentation](https://conky.cc/) · [📖 Wiki](https://github.com/brndnmtthws/conky/wiki) · [📦 Latest Release](https://github.com/brndnmtthws/conky/releases/latest) · [💬 Matrix Chat](https://matrix.to/#/#conky:frens.io) · [📹 Intro Video (YouTube)](https://www.youtube.com/watch?v=bHtpLEoRKmg&t=19s)
+[📕 Documentation](https://conky.cc/) · [📖 Wiki](https://github.com/brndnmtthws/conky/wiki) · [📦 Latest Release](https://github.com/brndnmtthws/conky/releases/latest)
 
 ## Install & Run
 
@@ -61,7 +61,9 @@ mise run configure && mise run build && mise run test
 
 ## License & Support
 
-Licensed under the [GPLv3](LICENSE). Contributions are welcome ([Contributing guide](https://github.com/brndnmtthws/conky/wiki/Contributing)); consider sponsoring Conky's volunteer developers if you find it useful.
+Conky is licensed under the [GNU GPLv3](LICENSE.md). See [LICENSE.BSD](LICENSE.BSD) for inherited Torsmo code and individual files for other exceptions.
+
+Contributions are welcome ([Contributing guide](https://github.com/brndnmtthws/conky/wiki/Contributing)); consider sponsoring Conky's volunteer developers if you find it useful.
 
 [mpd]: https://musicpd.org/
 [xmms2]: https://github.com/xmms2/wiki/wiki

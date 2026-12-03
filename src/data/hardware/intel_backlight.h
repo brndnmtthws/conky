@@ -4,7 +4,7 @@
  *
  * Any original torsmo code is licensed under the BSD license.
  * All code written since the fork of torsmo is licensed under the GPL.
- * Please see COPYING for details.
+ * Please see LICENSE.md and LICENSE.BSD for details.
  *
  * Copyright (c) 2021 Rogier Reerink
  *  (See AUTHORS)

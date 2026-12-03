@@ -6,6 +6,12 @@ describe('check index renders', () => {
   it('displays the title text', () => {
     cy.get('[data-cy="top-link"]').contains(/^Conky$/)
   })
+
+  it('shows the build time after navigating to the docs', () => {
+    cy.get('main a[href="/config_settings"]').click()
+    cy.location('pathname').should('eq', '/config_settings')
+    cy.contains('p', /Conky developers, updated \d/).should('be.visible')
+  })
 })
 describe('check config settings', () => {
   beforeEach(() => {
