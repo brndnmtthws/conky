@@ -1,52 +1,16 @@
 import type { Documentation } from '../utils/doc-utils'
-import { Link as LinkIcon, CircleCheck, CircleX } from 'lucide-react'
+import { Link as LinkIcon } from 'lucide-react'
 import type { MouseEvent, MouseEventHandler } from 'react'
-import { Fragment, useCallback, useEffect } from 'react'
-import parse from 'html-react-parser'
-import type { HTMLReactParserOptions, DOMNode } from 'html-react-parser'
+import { useCallback, useEffect } from 'react'
 import Router from 'next/router'
 import styles from './Docs.module.css'
 import Link from 'next/link'
+import DocProse from './DocProse'
 
 export interface DocsProps {
   docs: Documentation
   braces: boolean
   assign: boolean
-}
-
-// Support tables (e.g. the nvidia variable) use ✅ / ❌ emoji. Swap them for
-// lucide icons at render time while keeping the YAML/man page plain text.
-const parseOptions: HTMLReactParserOptions = {
-  replace: (node: DOMNode) => {
-    if (!('data' in node) || !/[✅❌]/.test(node.data)) return
-    return (
-      <>
-        {node.data.split(/([✅❌])/).map((part, i) => {
-          if (part === '✅') {
-            return (
-              <CircleCheck
-                key={i}
-                size={18}
-                aria-label="Supported"
-                className="inline-block align-middle text-green-600 dark:text-green-400"
-              />
-            )
-          }
-          if (part === '❌') {
-            return (
-              <CircleX
-                key={i}
-                size={18}
-                aria-label="Not supported"
-                className="inline-block align-middle text-red-600 dark:text-red-400"
-              />
-            )
-          }
-          return <Fragment key={i}>{part}</Fragment>
-        })}
-      </>
-    )
-  },
 }
 
 export default function Docs({ docs, braces, assign }: DocsProps) {
@@ -120,9 +84,7 @@ export default function Docs({ docs, braces, assign }: DocsProps) {
   return (
     <>
       {docs.desc_html && (
-        <div className="doc-prose prose mb-7 max-w-none">
-          {parse(docs.desc_html, parseOptions)}
-        </div>
+        <DocProse html={docs.desc_html} className="mb-7 max-w-none" />
       )}
       <div className="grid gap-3">
         {values.map((doc) => {
@@ -197,15 +159,14 @@ export default function Docs({ docs, braces, assign }: DocsProps) {
                   </span>
                 )}
               </div>
-              <div className="doc-prose prose mt-3 max-w-none">
-                {parse(doc.desc_html, parseOptions)}
+              <DocProse html={doc.desc_html} className="mt-3 max-w-none">
                 {typeof doc.default !== 'undefined' && (
                   <div className="mt-4 flex flex-wrap items-baseline gap-x-2">
                     <span className="eyebrow text-muted">Default</span>
                     <code>{doc.default}</code>
                   </div>
                 )}
-              </div>
+              </DocProse>
             </article>
           )
         })}

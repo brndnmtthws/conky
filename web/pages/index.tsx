@@ -82,11 +82,11 @@ export default function Index({ documents }: IndexProps) {
               then make it look the way you want.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <a href="https://github.com/brndnmtthws/conky/releases/latest" className="hero-action bg-emerald-300 text-emerald-950 hover:bg-emerald-200">
+              <Link href="/documents/quick-start" className="hero-action bg-emerald-300 text-emerald-950 hover:bg-emerald-200">
+                Quick start <ArrowRight size={17} aria-hidden="true" />
+              </Link>
+              <a href="https://github.com/brndnmtthws/conky/releases/latest" className="hero-action border border-white/20 text-white hover:bg-white/10">
                 <ArrowDownToLine size={17} aria-hidden="true" /> Download Conky
-              </a>
-              <a href="#reference" className="hero-action border border-white/20 text-white hover:bg-white/10">
-                Browse the docs <ArrowRight size={17} aria-hidden="true" />
               </a>
             </div>
           </div>
