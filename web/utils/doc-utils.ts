@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import yaml from 'js-yaml'
+import { load } from 'js-yaml'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
 import remarkGfm from 'remark-gfm'
@@ -33,7 +33,7 @@ function getDocumentation(source: string): Documentation {
     path.join(DOC_PATH, source),
     'utf-8',
   )
-  const parsed = yaml.load(configSettingsFile.toString()) as Documentation
+  const parsed = load(configSettingsFile) as Documentation
   const docs = {
     ...parsed,
     desc_html: processMarkdown(parsed.desc),

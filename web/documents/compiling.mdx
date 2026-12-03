@@ -18,40 +18,19 @@ mise run test
 `mise run doctor` checks for native libraries that still come from your system
 package manager, such as X11, Cairo, Lua, Imlib2, librsvg, ncurses, and libxml2.
 
-If you want to run CMake manually or customize build options, the direct CMake
-flow is:
+For a custom build, run CMake directly from the repository root:
 
-1. From the top-level source directory, create a build directory and change
-   into it:
-
-```shell-session
-mkdir build
-cd build
+```sh
+cmake -S . -B build
+cmake --build build
 ```
 
-2. Run the CMake configuration step:
+Pass options such as `-DBUILD_DOCS=ON` to the first command. To explore
+the options interactively, run `ccmake -S . -B build` or open the project
+in `cmake-gui`.
 
-```shell-session
-cmake ../ # pass the path to the sources to cmake
-```
+To install the build, run `cmake --install build` with permission to write to
+the install prefix. Use `--prefix` to choose a different destination.
 
-OR
-
-```shell-session
-ccmake ../ # use the ncurses interface instead, or try cmake-gui
-```
-
-3. Build and install as usual:
-
-```shell-session
-make
-sudo make install # optional
-```
-
-Conky provides a number of build options. The easiest way to explore them is to
-use `ccmake` or `cmake-gui`.
-
-Some build-time features, such as documentation generation, require third-party
-tools. CMake will usually tell you when one is missing. For documentation
-generation, you will need the `docbook2X` package, which is available on most
-distributions.
+Building the man page (`-DBUILD_DOCS=ON`) requires
+[Pandoc](https://pandoc.org/) and Python 3 with Jinja2 and PyYAML.

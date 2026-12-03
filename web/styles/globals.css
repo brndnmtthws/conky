@@ -1,33 +1,120 @@
 @config "../tailwind.config.js";
 @import "tailwindcss";
 
+@theme inline {
+  --color-page: var(--site-page);
+  --color-panel: var(--site-panel);
+  --color-ink: var(--site-ink);
+  --color-muted: var(--site-muted);
+  --color-line: var(--site-line);
+  --color-accent: var(--site-accent);
+  --color-tint: var(--site-tint);
+}
+
 @layer base {
   html {
-    background-color: rgb(250 250 250);
-    color: rgb(17 24 39);
-    --doc-target-accent: var(--color-rose-300);
+    --site-page: #f6f5f1;
+    --site-panel: #fffefa;
+    --site-ink: #1d1b27;
+    --site-muted: #5f5b6c;
+    --site-line: #ddd9e3;
+    --site-accent: #51419c;
+    --site-tint: #eeebfa;
+    color-scheme: light;
+    background: var(--site-page);
+    color: var(--site-ink);
   }
 
   html.dark {
-    background-color: rgb(10 10 10);
-    color: rgb(244 244 245);
-    --doc-target-accent: var(--color-rose-900);
+    --site-page: #15141c;
+    --site-panel: #1d1b27;
+    --site-ink: #f5f0fb;
+    --site-muted: #bdb5ca;
+    --site-line: #393445;
+    --site-accent: #c4b5fd;
+    --site-tint: #32294b;
+    color-scheme: dark;
   }
 
   body {
     min-height: 100vh;
-    background:
-      radial-gradient(circle at top, rgb(255 255 255 / 0.75), transparent 50%),
-      rgb(250 250 250);
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
   }
 
-  html.dark body {
-    background:
-      radial-gradient(circle at top, rgb(39 39 42 / 0.45), transparent 45%),
-      rgb(10 10 10);
+  :where(a, button):focus-visible {
+    outline: 2px solid var(--site-accent);
+    outline-offset: 3px;
   }
+}
+
+@layer components {
+  .site-shell {
+    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+  }
+
+  .icon-control {
+    @apply inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-tint hover:text-accent;
+  }
+
+  .eyebrow {
+    @apply font-mono text-xs font-medium uppercase tracking-[0.15em];
+  }
+
+  .section-title {
+    @apply mt-1.5 font-serif text-4xl leading-none tracking-tight sm:text-5xl;
+  }
+
+  .hero-action {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-white;
+  }
+
+  .surface-link {
+    @apply rounded-2xl border border-line bg-panel transition-colors hover:border-accent;
+  }
+
+  .reading-shell {
+    @apply mx-auto w-full min-w-0 max-w-4xl;
+  }
+
+  .doc-heading {
+    @apply mb-6 border-b border-line pb-6 sm:mb-8 sm:pb-8;
+  }
+}
+
+.site-hero {
+  background-color: #211b35;
+  background-image:
+    radial-gradient(ellipse at 85% 5%, #6b4fa5a6, transparent 58%),
+    radial-gradient(circle, #ffffff22 1px, transparent 1px);
+  background-size: auto, 18px 18px;
+  color: #fbf8ff;
+}
+
+.doc-prose {
+  --tw-prose-body: var(--site-ink);
+  --tw-prose-headings: var(--site-ink);
+  --tw-prose-bold: var(--site-ink);
+  --tw-prose-links: var(--site-accent);
+  --tw-prose-code: var(--site-accent);
+  --tw-prose-quotes: var(--site-ink);
+  --tw-prose-counters: var(--site-muted);
+  --tw-prose-bullets: var(--site-muted);
+  --tw-prose-quote-borders: var(--site-line);
+  --tw-prose-hr: var(--site-line);
+  --tw-prose-th-borders: var(--site-line);
+  --tw-prose-td-borders: var(--site-line);
+  overflow-wrap: anywhere;
+}
+
+.doc-prose :where(:not(pre) > code) {
+  border-radius: 0.25rem;
+  background: var(--site-tint);
+  padding: 0.12em 0.32em;
+}
+
+.doc-prose :where(pre) {
+  overflow-wrap: normal;
 }
 
 code[class*='language-'],

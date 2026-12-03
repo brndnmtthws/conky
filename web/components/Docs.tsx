@@ -50,9 +50,7 @@ const parseOptions: HTMLReactParserOptions = {
 }
 
 export default function Docs({ docs, braces, assign }: DocsProps) {
-  // On hash navigation, center the target entry when it fits entirely in the
-  // viewport; otherwise fall back to top-alignment (which honours scroll-mt-16)
-  // so the start of a tall entry stays visible.
+  // Center short entries and keep the top of tall entries below the sticky header.
 
   const focusEntry = useCallback((el: Element) => {
     const prev: HTMLElement | null = document.querySelector('[data-target]')
@@ -77,41 +75,6 @@ export default function Docs({ docs, braces, assign }: DocsProps) {
         window.scrollTo(window.scrollX, elPosY - (window.innerHeight - bounds.height) / 2)
       }
     })
-
-    // A repeated selection keeps the existing highlight without replaying it.
-    if (
-      prev === el ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) return
-
-    let prev_scroll = window.scrollY
-    let still = 0
-    let moved = false
-    const watch = () => {
-      const y = window.scrollY
-      if (y !== prev_scroll) {
-        moved = true
-        still = 0
-        prev_scroll = y
-      } else {
-        still += 1
-      }
-      if ((moved && still >= 2) || (!moved && still >= 3)) {
-        // Mix the flash into the entry's own background so there's no second
-        // source of truth to keep in sync with its bg-slate-* classes.
-        el.animate(
-          [
-            { '--glint-offset': "-15%", '--glint-opacity': "80%" },
-            { '--glint-offset': "50%", '--glint-opacity': "100%" },
-            { '--glint-offset': "140%", '--glint-opacity': "80%" }
-          ],
-          { duration: 1000, easing: 'ease-out' },
-        )
-        return
-      }
-      requestAnimationFrame(watch)
-    }
-    requestAnimationFrame(watch)
   }, [])
 
   const focusHash = useCallback(
@@ -156,10 +119,12 @@ export default function Docs({ docs, braces, assign }: DocsProps) {
 
   return (
     <>
-      <div className="px-2 lg:px-4">{parse(docs.desc_html, parseOptions)}</div>
-      <div
-        className={`${styles['doc-listing']} divide-y divide-gray-400 dark:divide-gray-700`}
-      >
+      {docs.desc_html && (
+        <div className="doc-prose prose mb-7 max-w-none">
+          {parse(docs.desc_html, parseOptions)}
+        </div>
+      )}
+      <div className="grid gap-3">
         {values.map((doc) => {
           const handler = ((e: MouseEvent) => {
             e.preventDefault()
@@ -168,86 +133,80 @@ export default function Docs({ docs, braces, assign }: DocsProps) {
           }) as MouseEventHandler<HTMLAnchorElement>
 
           return (
-            <Fragment key={doc.name}>
-              <div
-                className={`${styles['focus-indicator']}`}
-                aria-hidden="true"
-              ></div>
-              <div
-                id={doc.name}
-                className={`${styles["doc-entry"]} p-2 sm:p-3 scroll-mt-17 bg-slate-200 dark:bg-slate-800 hover:ring-1 ring-black dark:ring-white ring-inset`}
-              >
-                <div className="flex items-baseline gap-2 pb-2 lg:pb-4">
+            <article
+              key={doc.name}
+              id={doc.name}
+              aria-label={doc.name}
+              className={`${styles['doc-entry']} min-w-0 scroll-mt-32 rounded-2xl border border-line bg-panel p-4 sm:p-6 md:scroll-mt-24`}
+            >
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+                <Link
+                  href={`#${doc.name}`}
+                  onClick={handler}
+                  aria-label={`Link to ${doc.name}`}
+                  className="shrink-0 self-center rounded text-muted hover:text-accent"
+                >
+                  <LinkIcon size={17} aria-hidden="true" />
+                </Link>
+                <h2 className="flex min-w-0 flex-wrap items-baseline font-mono text-muted">
+                  {braces && (
+                    <code>$&#123;</code>
+                  )}
                   <Link
                     href={`#${doc.name}`}
                     onClick={handler}
-                    className="mt-1 h-fit self-stretch"
+                    data-anchor-name={doc.name}
+                    className="rounded-md bg-tint px-1.5 font-semibold text-accent wrap-anywhere hover:underline"
                   >
-                    <LinkIcon size={18} strokeWidth={2} />
+                    <code>
+                      {doc.name}
+                    </code>
                   </Link>
-                  <div className="flex flex-wrap items-center">
-                    {braces && (
-                      <code className="self-baseline text-lg">$&#123;</code>
-                    )}
-                    <Link
-                      href={`#${doc.name}`}
-                      onClick={handler}
-                      data-anchor-name={doc.name}
-                      className="no-underline self-baseline"
-                    >
-                      <code className="text-lg px-1.5 mx-1 bg-fuchsia-200 dark:bg-fuchsia-900 font-bold">
-                        {doc.name}
-                      </code>
-                    </Link>
-                    {doc.args?.length > 0 && (
-                      <>
-                        {assign && <code className="ps-1 text-lg">=</code>}
-                        {doc.args.map((arg) => (
-                          <code
-                            className="text-base italic px-1 bg-slate-200 dark:bg-slate-800 whitespace-nowrap"
-                            key={arg}
-                          >
-                            {arg}
-                          </code>
-                        ))}
-                      </>
-                    )}
-                    {braces && (
-                      <code className="self-baseline-last text-lg">&#125;</code>
-                    )}
-                  </div>
-                  <span className="grow shrink"></span>
-                  {doc.status === 'deprecated' && (
-                    <span
-                      className="align-middle rounded px-2 py-0.5 text-xs font-semibold uppercase tracking-wide bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-200"
-                      title={`This setting is deprecated${doc.deprecated_since ? ` since ${doc.deprecated_since}` : ''} and may be removed in a future release.`}
-                    >
-                      Deprecated
-                      {doc.deprecated_since && ` since ${doc.deprecated_since}`}
-                    </span>
+                  {doc.args?.length > 0 && (
+                    <>
+                      {assign && <code className="px-1.5">=</code>}
+                      {doc.args.map((arg) => (
+                        <code
+                          className="min-w-0 px-1.5 text-sm italic wrap-anywhere"
+                          key={arg}
+                        >
+                          {arg}
+                        </code>
+                      ))}
+                    </>
                   )}
-                  {doc.status === 'removed' && (
-                    <span
-                      className="align-middle rounded px-2 py-0.5 text-xs font-semibold uppercase tracking-wide bg-red-200 text-red-900 dark:bg-red-900 dark:text-red-200"
-                      title={`This setting was removed${doc.removed_since ? ` in ${doc.removed_since}` : ''} and no longer has any effect.`}
-                    >
-                      Removed{doc.removed_since && ` in ${doc.removed_since}`}
-                    </span>
+                  {braces && (
+                    <code>&#125;</code>
                   )}
-                </div>
-                <div className="prose-base lg:prose-lg lg:px-2">
-                  {parse(doc.desc_html, parseOptions)}
-                  {typeof doc.default !== 'undefined' && (
-                    <div className="p-1">
-                      Default:{' '}
-                      <code className="px-2 bg-slate-200 dark:bg-slate-800">
-                        {doc.default}
-                      </code>
-                    </div>
-                  )}
-                </div>
+                </h2>
+                {doc.status === 'deprecated' && (
+                  <span
+                    className="align-middle rounded px-2 py-0.5 text-xs font-semibold uppercase tracking-wide bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-200"
+                    title={`This setting is deprecated${doc.deprecated_since ? ` since ${doc.deprecated_since}` : ''} and may be removed in a future release.`}
+                  >
+                    Deprecated
+                    {doc.deprecated_since && ` since ${doc.deprecated_since}`}
+                  </span>
+                )}
+                {doc.status === 'removed' && (
+                  <span
+                    className="align-middle rounded px-2 py-0.5 text-xs font-semibold uppercase tracking-wide bg-red-200 text-red-900 dark:bg-red-900 dark:text-red-200"
+                    title={`This setting was removed${doc.removed_since ? ` in ${doc.removed_since}` : ''} and no longer has any effect.`}
+                  >
+                    Removed{doc.removed_since && ` in ${doc.removed_since}`}
+                  </span>
+                )}
               </div>
-            </Fragment>
+              <div className="doc-prose prose mt-3 max-w-none">
+                {parse(doc.desc_html, parseOptions)}
+                {typeof doc.default !== 'undefined' && (
+                  <div className="mt-4 flex flex-wrap items-baseline gap-x-2">
+                    <span className="eyebrow text-muted">Default</span>
+                    <code>{doc.default}</code>
+                  </div>
+                )}
+              </div>
+            </article>
           )
         })}
       </div>

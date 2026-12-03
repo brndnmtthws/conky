@@ -39,18 +39,12 @@ export default function Layout({ children }: LayoutProps) {
   }, [])
 
   return (
-    <div className="min-h-screen bg-transparent text-zinc-950 dark:text-zinc-50">
-      <div className="sticky top-0 z-10">
+    <div className="flex min-h-screen flex-col">
+      <div className="sticky top-0 z-20">
         <Header name="Conky" setDarkMode={setDarkMode} />
       </div>
-      <div className="relative py-4 lg:py-6">
-        <div className="mx-auto flex w-full max-w-4xl flex-col items-center px-2">
-          {children}
-        </div>
-      </div>
-      <div className="relative">
-        <Footer />
-      </div>
+      <div className="grow py-6 sm:py-9">{children}</div>
+      <Footer />
     </div>
   )
 }

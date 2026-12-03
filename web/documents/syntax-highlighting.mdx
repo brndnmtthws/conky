@@ -35,16 +35,12 @@ Choose a destination in gedit's language search path. For a custom system instal
 such as `/opt/conky/share`, add the data directory to `XDG_DATA_DIRS` if gedit
 does not already search it.
 
-Note: this highlights syntax only and does **NOT** attempt to validate
-arguments or keywords. It is unlikely to be 100% accurate, and improvements are
-welcome.
-
-Syntax highlighting is automatically applied to files with `conky` in their
-name, for example `my_config.conky`. Unfortunately, it also matches the
-`conky.lang` file itself, which you should set to XML manually.
+The syntax rules highlight text but do not validate arguments or keywords.
+Gedit detects names such as `my_config.conky` automatically. To edit
+`conky.lang` itself, select XML highlighting manually.
 
 - [Language Definition v2.0 Reference][1]
-- [Regex Tutorial](http://www.rexegg.com/)
+- [Regex Tutorial](https://www.rexegg.com/)
 - [Regex Testing](https://regex101.com/)
 
 Developers: the main context (`id="conkyrc"`) is where gedit starts. That
