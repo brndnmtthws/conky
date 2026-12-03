@@ -13,7 +13,7 @@ const Footer: React.FunctionComponent = () => {
     : null
 
   return (
-    <div className="max-w-4xl mx-auto flex items-center px-4 py-6 text-zinc-500 dark:text-zinc-400">
+    <footer className="site-shell flex items-center border-t border-line py-6 text-muted">
       <div className="pr-3">
         <CopyleftIcon width={20} height={20} />
       </div>
@@ -27,7 +27,7 @@ const Footer: React.FunctionComponent = () => {
               <Link
                 target="_blank"
                 href={`https://github.com/brndnmtthws/conky/commit/${gitHash}`}
-                className="hover:text-zinc-800 dark:hover:text-zinc-100"
+                className="hover:text-accent"
               >
                 {`(${gitHash})`}
               </Link>
@@ -35,7 +35,7 @@ const Footer: React.FunctionComponent = () => {
           )}
         </p>
       </div>
-    </div>
+    </footer>
   )
 }
 

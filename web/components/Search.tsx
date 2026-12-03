@@ -1,5 +1,6 @@
 import MiniSearch from 'minisearch'
-import React, {
+import type React from 'react'
+import {
   Fragment,
   useCallback,
   useDeferredValue,
@@ -16,14 +17,12 @@ import {
 } from '../utils/search-config'
 import {
   Dialog,
-  Transition,
   Combobox,
   DialogPanel,
   Label,
   ComboboxInput,
   ComboboxOptions,
   ComboboxOption,
-  TransitionChild,
 } from '@headlessui/react'
 import { Search as SearchIcon } from 'lucide-react'
 import { useRouter } from 'next/router'
@@ -46,7 +45,7 @@ const SearchResult: React.FunctionComponent<SearchResultProps> = ({
   active,
   result,
 }) => {
-  const selection = active ? 'bg-slate-300 dark:bg-slate-700' : ''
+  const selection = active ? 'bg-tint' : ''
   const excerpt =
     result.summary.length <= 120
       ? result.summary
@@ -54,10 +53,10 @@ const SearchResult: React.FunctionComponent<SearchResultProps> = ({
 
   return (
     <div
-      className={`mx-1 mb-1.25 rounded flex flex-col px-4 py-2 ${selection} cursor-pointer`}
+      className={`mx-1 mb-1 flex cursor-pointer flex-col rounded-lg px-3 py-2 ${selection}`}
     >
-      <div className="flex items-center items-top">
-        <code className="text-lg font-bold">{result.name}</code>
+      <div className="flex flex-wrap items-baseline">
+        <code className="break-all font-semibold text-accent">{result.name}</code>
         <div className="grow shrink"></div>
         {result.status === 'deprecated' && (
           <span
@@ -76,7 +75,7 @@ const SearchResult: React.FunctionComponent<SearchResultProps> = ({
           </span>
         )}
       </div>
-      <p className="px-1 text-sm text-gray-600 dark:text-gray-400">{excerpt}</p>
+      <p className="text-sm text-muted">{excerpt}</p>
     </div>
   )
 }
@@ -132,9 +131,8 @@ const Search: React.FunctionComponent = () => {
   // with initial load/hydration. `timeout` guarantees it still runs on a busy
   // page; falls back to a timer where requestIdleCallback is unavailable.
   useEffect(() => {
-    const ric = window.requestIdleCallback
-    if (ric) {
-      const id = ric(() => void ensureIndex(), { timeout: 1000 })
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(() => void ensureIndex(), { timeout: 1000 })
       return () => window.cancelIdleCallback(id)
     }
     const t = window.setTimeout(() => void ensureIndex(), 500)
@@ -261,95 +259,83 @@ const Search: React.FunctionComponent = () => {
           onPointerEnter={() => void ensureIndex()}
           onFocus={() => void ensureIndex()}
           title="Search (/ or ⌘K)"
-          className="inline-flex h-10 w-10 items-center justify-center text-zinc-950 transition hover:text-zinc-600 dark:text-white dark:hover:text-zinc-300"
+          aria-label="Search documentation"
+          className="icon-control lg:w-auto lg:gap-2 lg:border lg:border-line lg:px-3"
         >
-          <SearchIcon size={28} strokeWidth={2} />
+          <SearchIcon size={18} aria-hidden="true" />
+          <span className="hidden text-sm font-medium lg:inline">Search docs</span>
+          <kbd className="hidden rounded bg-page px-1.5 py-0.5 font-mono text-xs lg:inline" aria-hidden="true">/</kbd>
         </button>
       </div>
 
-      <Transition appear show={isOpen} as={Fragment}>
-        <Dialog
-          as="div"
-          className="relative z-10"
-          initialFocus={inputRef}
-          onClose={closeModal}
-        >
-          <TransitionChild
-            as={Fragment}
-            enter="ease-out duration-300"
-            enterFrom="opacity-0"
-            enterTo="opacity-100"
+      <Dialog
+        open={isOpen}
+        aria-label="Search documentation"
+        className="relative z-30"
+        initialFocus={inputRef}
+        onClose={closeModal}
+      >
+        <div aria-hidden="true" className="fixed inset-0 bg-[#141223]/65 backdrop-blur-xs" />
+        <div className="fixed inset-0">
+          {/* Close on outside click directly: the nested Combobox swallows
+              the first one otherwise. Only fires for clicks on this wrapper,
+              not inside the panel. Keyboard users dismiss via Escape (handled
+              in handleKeyPress), so the bare click handler doesn't
+              actually hurt accessibility. */}
+          {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
+          <div
+            className="flex h-dvh items-start justify-center p-4 pt-16 text-left sm:p-12 sm:pt-24"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closeModal()
+            }}
           >
-            <div className="fixed inset-0 bg-black/80 backdrop-blur-xs" />
-          </TransitionChild>
-
-          <TransitionChild
-            as={Fragment}
-            enter="ease-out duration-300"
-            enterFrom="opacity-0 scale-95"
-            enterTo="opacity-100 scale-100"
-          >
-            <div className="fixed inset-0">
-              {/* Close on outside click directly: the nested Combobox swallows
-                  the first one otherwise. Only fires for clicks on this wrapper,
-                  not inside the panel. Keyboard users dismiss via Escape (handled
-                  in handleKeyPress), so the bare click handler doesn't
-                  actually hurt accessibility. */}
-              {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
-              <div
-                className="flex h-screen w-screen items-start justify-center p-16 text-center"
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) closeModal()
-                }}
-              >
-                <DialogPanel className="flex flex-col max-h-full w-full max-w-2xl bg-gray-200 dark:bg-gray-800 rounded-xl text-left align-middle shadow transition-all border border-gray-800/10 dark:border-white/10">
-                  <Combobox value={null} immediate onChange={onChange}>
-                    <div className="flex p-1">
-                      <Label className="flex items-center ml-2">
-                        <SearchIcon size={28} strokeWidth={2} />
-                      </Label>
-                      <ComboboxInput
-                        ref={inputRef}
-                        placeholder="Search docs (/ or ⌘K)"
-                        className="mx-1 p-2 w-full bg-gray-200 dark:bg-gray-800 outline-none"
-                        displayValue={() => searchText}
-                        onChange={(e) => setSearch(e.target.value)}
-                      />
-                    </div>
-                    <ComboboxOptions
-                      static
-                      className={`${styles.results} flex flex-col h-full overflow-auto bg-gray-300 dark:bg-gray-900 rounded-b-xl`}
-                    >
-                      {searchResults.length === 0
-                        ? searchText !== '' && (
-                            <div className="relative cursor-default select-none py-4 px-4 text-gray-500">
-                              {index ? 'No results.' : 'Loading…'}
-                            </div>
-                          )
-                        : groups.map((group) => (
-                            <Fragment key={group.kind}>
-                              <div
-                                className={`${styles.group} px-3 pt-3 pb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400`}
-                              >
-                                {group.label}
-                              </div>
-                              {group.items.map((r: SearchHit) => (
-                                <ComboboxOption key={r.id} value={r}>
-                                  {({ focus }) => (
-                                    <SearchResult active={focus} result={r} />
-                                  )}
-                                </ComboboxOption>
-                              ))}
-                            </Fragment>
+            <DialogPanel className="flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl">
+              <Combobox value={null} immediate onChange={onChange}>
+                <div className="flex items-center gap-3 border-b border-line px-4">
+                  <Label className="flex shrink-0 items-center text-accent">
+                    <SearchIcon size={20} aria-hidden="true" />
+                    <span className="sr-only">Search docs</span>
+                  </Label>
+                  <ComboboxInput
+                    ref={inputRef}
+                    placeholder="Search docs (/ or ⌘K)"
+                    className="min-w-0 grow bg-panel py-4 text-ink outline-none"
+                    displayValue={() => searchText}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+                <ComboboxOptions
+                  static
+                  className={`${styles.results} min-h-0 overflow-auto bg-panel px-1 pb-1`}
+                >
+                  {searchResults.length === 0
+                    ? searchText !== '' && (
+                        <div className="cursor-default select-none px-4 py-4 text-muted">
+                          {index ? 'No results.' : 'Loading…'}
+                        </div>
+                      )
+                    : groups.map((group) => (
+                        <Fragment key={group.kind}>
+                          <div
+                            className={`${styles.group} px-3 pt-3 pb-1 text-xs font-semibold uppercase tracking-wider text-muted`}
+                          >
+                            {group.label}
+                          </div>
+                          {group.items.map((r: SearchHit) => (
+                            <ComboboxOption key={r.id} value={r}>
+                              {({ focus }) => (
+                                <SearchResult active={focus} result={r} />
+                              )}
+                            </ComboboxOption>
                           ))}
-                    </ComboboxOptions>
-                  </Combobox>
-                </DialogPanel>
-              </div>
-            </div>
-          </TransitionChild>
-        </Dialog>
-      </Transition>
+                        </Fragment>
+                      ))}
+                </ComboboxOptions>
+              </Combobox>
+            </DialogPanel>
+          </div>
+        </div>
+      </Dialog>
     </>
   )
 }

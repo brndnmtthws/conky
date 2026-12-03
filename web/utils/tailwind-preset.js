@@ -1,13 +1,4 @@
-const plugin = require('tailwindcss/plugin')
 const pluginTypography = require('@tailwindcss/typography')
-
-const hoveredSiblingPlugin = plugin(function ({ addVariant }) {
-  addVariant('hovered-sibling', ({ container }) => {
-    container.walkRules((rule) => {
-      rule.selector = `:hover + .hovered-sibling\\:${rule.selector.slice(1)}`
-    })
-  })
-})
 
 module.exports = {
   theme: {
@@ -66,5 +57,5 @@ module.exports = {
       }),
     },
   },
-  plugins: [hoveredSiblingPlugin, pluginTypography],
+  plugins: [pluginTypography],
 }

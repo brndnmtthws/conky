@@ -6,6 +6,7 @@ import {
 } from '../../utils/mdx-utils'
 
 import Layout from '../../components/Layout'
+import DocHeading from '../../components/DocHeading'
 import SEO from '../../components/SEO'
 import type { GetStaticProps } from 'next'
 
@@ -29,22 +30,15 @@ export default function DocumentPage({
         title={frontMatter.title}
         description={frontMatter.description}
       />
-      <article className="p-2 pt-4 lg:p-4 w-full">
-        <header>
-          <h1 className="text-3xl md:text-5xl dark:text-white mb-12">
-            {frontMatter.title}
-          </h1>
-          {frontMatter.description && (
-            <p className="text-xl mb-4">{frontMatter.description}</p>
-          )}
-        </header>
-        <main>
-          <article
-            className="prose dark:prose-invert"
+      <main className="site-shell">
+        <article className="reading-shell">
+          <DocHeading title={frontMatter.title} section="Guides" description={frontMatter.description} />
+          <div
+            className="doc-prose prose prose-lg"
             dangerouslySetInnerHTML={{ __html: source }}
           />
-        </main>
-      </article>
+        </article>
+      </main>
     </Layout>
   )
 }
