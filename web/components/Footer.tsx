@@ -3,14 +3,14 @@ import CopyleftIcon from './CopyleftIcon'
 import { buildMeta } from '../utils/build-meta'
 
 const Footer: React.FunctionComponent = () => {
-  const { date, year, gitHash } = buildMeta
+  const { date, gitHash } = buildMeta
   const formattedDate = date
     ? new Date(date).toLocaleString('en-US', {
         dateStyle: 'short',
         timeStyle: 'medium',
         timeZone: 'UTC',
       })
-    : 'local dev'
+    : null
 
   return (
     <div className="max-w-4xl mx-auto flex items-center px-4 py-6 text-zinc-500 dark:text-zinc-400">
@@ -19,7 +19,8 @@ const Footer: React.FunctionComponent = () => {
       </div>
       <div className="font-sans text-xs">
         <p>
-          {year} Conky developers, updated {formattedDate}
+          2027 Conky developers
+          {formattedDate && `, updated ${formattedDate}`}
           {gitHash && (
             <>
               {' '}
