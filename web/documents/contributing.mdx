@@ -26,18 +26,14 @@ _Patches submitted in issues, email, or elsewhere may be ignored._
 
 ## Coding Style
 
-Code should be formatted with `clang-format`. If you configure Conky with
-`cmake -DCHECK_CODE_QUALITY=ON`, you can run `make clang-format` to format the
-code automatically.
+Use the project's pinned version of `clang-format`. After running
+`mise install`, run `mise run format` to format the C and C++ sources.
 
 ## Git hooks
 
-To make life easier, you can use
-[lefthook](https://github.com/evilmartians/lefthook) to handle some basic
-linting with a pre-commit hook, as defined in [lefthook.yml](lefthook.yml).
-Follow the [installation guide for
-lefthook](https://github.com/evilmartians/lefthook/blob/master/docs/install.md),
-then run `lefthook install` to enable the hooks.
+The [Lefthook configuration](https://github.com/brndnmtthws/conky/blob/main/lefthook.yml)
+formats and lints staged files before a commit. Run `mise run install-hooks`
+from the repository root to enable the hooks.
 
 ## Unit Testing
 

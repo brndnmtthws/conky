@@ -32,45 +32,32 @@ The command-line version is simpler:
 docker run --rm -ti conkycmd
 ```
 
-To pass options to Conky, specify `conky` twice: once as the image name and
-once as the command. For example:
+The image starts Conky automatically. Pass Conky options after the image
+name. For example, print the version without an X server:
 
-```shell-session
-docker run --rm -ti --net=host -e DISPLAY -v ~/.Xauthority:/root/.Xauthority conky conky --version
+```sh
+docker run --rm conkycmd --version
 ```
 
-This prints the Conky version. Because X is not required for this command, you
-can also run:
+To try a configuration from the current directory, mount it into the container
+and pass its container path to `-c`. For `conkycmd`, set
+[`output_backend`](/config_settings#output_backend) to `'console'` in the file.
 
-```shell-session
-docker run --rm -ti conkycmd conky --version
+```sh
+docker run --rm -it \
+  -v "$PWD/conky.conf:/tmp/conky.conf:ro" \
+  conkycmd -c /tmp/conky.conf
 ```
 
-If you want to experiment with the configuration first, run:
-
-```shell-session
-docker run --rm -ti --net=host -e DISPLAY -v ~/.Xauthority:/root/.Xauthority conky bash
-```
-
-_Make any changes you want in the configuration._
-
-```shell-session
-conky -c configurationfile ; exit
-```
-
-See the Docker documentation for many other ways to use this container.
+See the [Docker run reference](https://docs.docker.com/reference/cli/docker/container/run/)
+for more container options.
 
 ## Why?
 
 Disadvantages of using Docker:
 
-- You need to install Docker.
-  This can be done by following the instructions in
-  https://docs.docker.com/install/ to install Docker CE. Installing it through
-  your distribution's package manager may also work.
-- Much of the information displayed will reflect the current container rather
-  than the entire host system.
-- At the moment, the Docker image is still under development.
+- You need to [install Docker](https://docs.docker.com/get-docker/).
+- Some statistics describe the container rather than the host.
 
 Advantages of using Docker:
 

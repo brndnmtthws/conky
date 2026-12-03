@@ -14,12 +14,10 @@ desc: |-
   Conky features a Lua programming API and also ships with Lua bindings
   for some useful libraries. Note that the bindings require tolua++.
 
-  To use Lua with Conky, first make sure you have a version of
-  Conky with Lua support enabled (`conky -v` will report this).
-  Conky defines certain global functions and variables that can be
-  accessed from Lua code running inside Conky. Scripts must first be loaded
-  using the `lua_load` configuration option. You can then call Lua functions
-  through Conky's `$lua`, `$lua_read`, and Lua hooks.
+  Run `conky -v` to check whether your build supports Lua. Load your scripts
+  with the [`lua_load`](https://conky.cc/config_settings#lua_load) setting.
+  Then call Lua functions from [`$lua`](https://conky.cc/variables#lua),
+  [`$lua_parse`](https://conky.cc/variables#lua_parse), or a Lua hook.
 
   Be careful when creating threaded objects through the Lua API. You could end
   up with a large number of threads running if a thread is created
@@ -160,13 +158,11 @@ values:
       | update_interval | Conky's update interval (in seconds). |
   - name: conky_parse(string)
     desc: |-
-      This function takes a string that is evaluated as per
-      Conky's TEXT section, and then returns a string with the
-      result.
+      Evaluates `string` using the same syntax as `conky.text` and returns
+      the result.
   - name: conky_set_update_interval(number)
     desc: |-
-      Sets Conky's update interval (in seconds) to
-      'number'.
+      Sets Conky's update interval to `number` seconds.
   - name: conky_surface()
     desc: |-
       Returns the current `cairo_surface_t` for the active display output,
@@ -199,9 +195,9 @@ values:
 
       | Key                 | Value                                                                           |
       |---------------------|---------------------------------------------------------------------------------|
-      | drawable            | **Deprecated.** Window's drawable (Xlib Drawable). Use `conky_surface()` instead.|
-      | visual              | **Deprecated.** Window's visual (Xlib Visual). Use `conky_surface()` instead.   |
-      | display             | **Deprecated.** Window's display (Xlib Display). Use `conky_surface()` instead. |
+      | drawable            | **Deprecated.** Xlib drawable. Use [`conky_surface()`](#conky_surface%28%29) instead. |
+      | visual              | **Deprecated.** Xlib visual. Use [`conky_surface()`](#conky_surface%28%29) instead.   |
+      | display             | **Deprecated.** Xlib display. Use [`conky_surface()`](#conky_surface%28%29) instead.  |
       | width               | Window width in layout points (pt; logical).                                    |
       | height              | Window height in layout points (pt; logical).                                   |
       | pixel_size.x        | Window width in device pixels (px; physical).                                   |

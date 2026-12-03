@@ -22,9 +22,8 @@ desc: |-
   and you can find the sample config file there in
   `/etc/conky/conky.conf`.
 
-  You may want to copy the default config to `~/.config/conky/conky.conf` and
-  modify it there. User configs can be found at
-  https://github.com/brndnmtthws/conky/wiki/Configs.
+  Copy the sample configuration to `~/.config/conky/conky.conf` to customize
+  it. The wiki has more [example configurations](https://github.com/brndnmtthws/conky/wiki/Configs).
 
   Optional arguments are generally denoted with parentheses, for example
   `(optional)`.
@@ -278,41 +277,35 @@ values:
     desc: Boolean value, if true, text is rendered in lower case.
   - name: lua_draw_hook_post
     desc: |-
-      This function, if defined, will be called by Conky through
-      each iteration after drawing to the window. Requires a graphical
-      output (X11 or Wayland). Takes any number of optional arguments.
-      Use this hook for drawing things on top of what Conky draws.
-      Conky puts 'conky_' in front of function_name to prevent accidental
-      calls to the wrong function unless you place 'conky_' in front of
-      it yourself. Use `conky_surface()` inside the hook to obtain the
-      current drawing surface.
+      Runs after Conky draws each frame. Use it to draw on top of Conky's
+      output. Requires X11 or Wayland and accepts optional arguments.
+
+      Conky adds the `conky_` prefix to `function_name` if it is missing.
+      Call [`conky_surface()`](https://conky.cc/lua#conky_surface%28%29) inside
+      the hook to get the current drawing surface.
     args:
       - function_name
       - [function arguments]
   - name: lua_draw_hook_pre
     desc: |-
-      This function, if defined, will be called by Conky through
-      each iteration before drawing to the window. Requires a graphical
-      output (X11 or Wayland). Takes any number of optional arguments.
-      Use this hook for drawing things on top of what Conky draws.
-      Conky puts 'conky_' in front of function_name to prevent accidental
-      calls to the wrong function unless you place 'conky_' in front of
-      it yourself. Use `conky_surface()` inside the hook to obtain the
-      current drawing surface.
+      Runs before Conky draws each frame. Use it to draw behind Conky's
+      output. Requires X11 or Wayland and accepts optional arguments.
+
+      Conky adds the `conky_` prefix to `function_name` if it is missing.
+      Call [`conky_surface()`](https://conky.cc/lua#conky_surface%28%29) inside
+      the hook to get the current drawing surface.
     args:
       - function_name
       - [function arguments]
   - name: lua_http_response_hook
     desc: |-
-      This function, if defined, will be called by Conky on each request
-      when using the HTTP output (`output_backend = 'http'`). It should
-      return a table
-      with a 'body' string, and optionally a 'status' number (defaults to
-      200) and a 'headers' table mapping header names to values. If unset,
-      or if the returned value can't be used, Conky falls back to its
-      default HTML page. Conky puts 'conky_' in front of function_name to
-      prevent accidental calls to the wrong function unless you place
-      'conky_' in front of it yourself.
+      Runs for each request when [`output_backend`](#output_backend) is
+      set to `'http'`. Return a table with a `body` string, an optional
+      `status` number (default: `200`), and an optional `headers` table
+      mapping header names to values. If the hook is unset or returns an
+      unusable value, Conky serves its default HTML page.
+
+      Conky adds the `conky_` prefix to `function_name` if it is missing.
     args:
       - function_name
   - name: lua_load

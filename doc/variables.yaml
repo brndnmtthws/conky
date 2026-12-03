@@ -1305,11 +1305,9 @@ values:
       - text
   - name: lua
     desc: |-
-      Executes a Lua function with given parameters, then prints
-      the returned string. See also 'lua_load' on how to load scripts. Conky
-      puts 'conky_' in front of function_name to prevent accidental calls to
-      the wrong function unless you place 'conky_' in front of it
-      yourself.
+      Calls a Lua function with the given parameters and displays the returned
+      string. Load the script with [`lua_load`](https://conky.cc/config_settings#lua_load).
+      Conky adds the `conky_` prefix to `function_name` if it is missing.
     args:
       - function_name
       - (function parameters)
@@ -1337,17 +1335,15 @@ values:
       - (function parameters)
   - name: lua_graph
     desc: |-
-      Executes a Lua function with and draws a graph. Expects
-      result value to be any number, and by default will scale to show the
-      full range. See also 'lua_load' on how to load scripts. Takes the
-      switch '-t' to use a temperature gradient, which makes the gradient
-      values change depending on the amplitude of a particular graph value
-      (try it and see). Conky puts 'conky_' in front of function_name to
-      prevent accidental calls to the wrong function unless you put you
-      place 'conky_' in front of it yourself.  The flag '-x' inverts the 
-      x axis and '-y' inverts the y axis of the graph. The flag '-m' sets 
-      a nonzero minimum/lowerbound, ensuring that all values are at least 
-      the specified minimum (excluding zero).
+      Calls a Lua function with the given parameters and graphs its return
+      value. The function must return a number. Load the script with
+      [`lua_load`](https://conky.cc/config_settings#lua_load). Conky adds the
+      `conky_` prefix to `function_name` if it is missing.
+
+      When `scale` is omitted, the graph scales automatically. Use `-t` for
+      a gradient based on the value, `-x` to reverse the horizontal axis,
+      and `-y` to reverse the vertical axis. Use `-m` to set a floor for
+      nonzero values; zero values are left unchanged.
     args:
       - function_name
       - (height),(width)
@@ -1361,12 +1357,8 @@ values:
       - (-m value)
   - name: lua_parse
     desc: |-
-      Executes a Lua function with given parameters as per $lua,
-      then parses and prints the result value as per the syntax for the
-      conky.text section. See also 'lua_load' on how to load scripts. Conky
-      puts 'conky_' in front of function_name to prevent accidental calls to
-      the wrong function unless you place 'conky_' in front of it
-      yourself.
+      Calls a Lua function like [`$lua`](#lua), then evaluates the returned
+      string using `conky.text` syntax before displaying it.
     args:
       - function_name
       - (function parameters)
