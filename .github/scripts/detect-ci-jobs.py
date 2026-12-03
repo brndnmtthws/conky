@@ -100,14 +100,15 @@ def classify(paths: Iterable[str], release: bool) -> dict[str, bool | list[str]]
     ci_workflow = matches_any(paths, CI_WORKFLOW_FILES)
     native = ci_workflow or matches_any(paths, NON_NATIVE_FILES, invert=True)
     modifies_cache = matches_any(paths, CACHE_FILES)
+    modifies_apt_refresh = matches_any(paths, {"/.github/scripts/refresh-apt-indexes.sh"})
 
     return {
-        "linux": native or modifies_cache,
+        "linux": native or modifies_cache or modifies_apt_refresh,
         "macos": native or modifies_cache,
         "docker": native or matches_any(paths, DOCKER_FILES),
         "web": ci_workflow or matches_any(paths, WEB_DOC_FILES),
         "nix": native or matches_any(paths, NIX_FILES),
-        "appimage": native or modifies_cache or matches_any(paths, APPIMAGE_FILES),
+        "appimage": native or modifies_cache or modifies_apt_refresh or matches_any(paths, APPIMAGE_FILES),
         "release": False,
         "ci_hygiene": matches_any(paths, CI_HYGIENE_FILES),
         "shell_scripts": shell_scripts,
