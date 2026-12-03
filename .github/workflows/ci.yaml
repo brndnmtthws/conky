@@ -119,10 +119,11 @@ jobs:
     env:
       SCCACHE_KEY: sccache-linux-${{ matrix.os }}-${{ matrix.x11 }}-${{ matrix.wayland }}-${{ matrix.compiler }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
       - name: Refresh APT package indexes
         timeout-minutes: 5
-        # Use the runner's APT retry settings so a stalled mirror can fail over promptly.
-        run: sudo apt-get -q -o Acquire::Languages=none update
+        run: .github/scripts/refresh-apt-indexes.sh
       - name: Install dependencies
         env:
           MATRIX_OS: ${{ matrix.os }}
@@ -184,8 +185,6 @@ jobs:
             ninja-build \
             wayland-protocols \
             "${extra_packages[@]}"
-      - name: Checkout
-        uses: actions/checkout@v7
       - name: Install sccache
         id: sccache
         continue-on-error: true
@@ -447,9 +446,13 @@ jobs:
     env:
       SCCACHE_KEY: sccache-appimage-${{ matrix.os }}-${{ matrix.arch }}-${{ matrix.mode }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Refresh APT package indexes
         timeout-minutes: 5
-        run: sudo apt-get -q -o Acquire::Languages=none update
+        run: .github/scripts/refresh-apt-indexes.sh
       - name: Prepare APT archive cache
         if: matrix.os == 'ubuntu-24.04' && matrix.arch == 'x86_64' && !startsWith(github.ref, 'refs/tags/')
         run: |
@@ -524,10 +527,6 @@ jobs:
             pandoc \
             wayland-protocols
           printf 'CC=clang-%s\nCXX=clang++-%s\n' "$CLANG_VERSION" "$CLANG_VERSION" >> "$GITHUB_ENV"
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
