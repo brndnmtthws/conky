@@ -389,8 +389,10 @@ jobs:
       - name: Use Bun package manager
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
-      - run: bun install --frozen-lockfile
+          bun-version-file: web/package.json
+      - name: Install web dependencies
+        # Retry a transient download failure without relaxing integrity checks.
+        run: bun install --frozen-lockfile || bun install --frozen-lockfile
         working-directory: web
       - run: bun run lint
         working-directory: web

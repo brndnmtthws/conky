@@ -7,9 +7,9 @@
     "Brenden Matthews"
   ],
   "homepage": "https://github.com/brndnmtthws/conky",
-  "packageManager": "bun@1.3.14",
+  "packageManager": "bun@1.4.5",
   "engines": {
-    "bun": "1.3.14"
+    "bun": "1.4.5"
   },
   "bugs": {
     "url": "https://github.com/brndnmtthws/conky/issues"
@@ -18,10 +18,10 @@
     "dev": "bun run write-search-index && next dev",
     "dev:watch": "bun run write-search-index && next-remote-watch ./documents",
     "build": "bun run write-search-index && next build",
-    "start": "next start",
+    "start": "serve out --no-port-switching",
     "lint": "eslint .",
     "e2e": "start-server-and-test \"bun run dev\" http://localhost:3000 \"cypress open --e2e\"",
-    "e2e:headless": "start-server-and-test \"bun run dev\" http://localhost:3000 \"cypress run --e2e\"",
+    "e2e:headless": "start-server-and-test \"bun run start\" http://localhost:3000 \"cypress run --e2e\"",
     "write-search-index": "tsx ./scripts/write-search-index.ts"
   },
   "dependencies": {
@@ -65,6 +65,7 @@
     "minisearch": "^7.2.0",
     "next-remote-watch": "2.0.0",
     "postcss": "^8.5.8",
+    "serve": "^14.2.8",
     "start-server-and-test": "^2.1.5",
     "tailwindcss": "^4.2.1",
     "tsx": "^4.21.0",
