@@ -30,6 +30,10 @@
 - Guard OS- or backend-specific assertions with the implementation's `#ifdef`s.
 - Regenerate coverage after behavioral changes to verify critical modules remain covered.
 
+## Documentation Guidelines
+
+- When adding a config setting or text object, document it in `doc/config_settings.yaml` or `doc/variables.yaml` in the same PR. Set `added_since` according to the [version metadata guidelines](doc/README.md#version-metadata).
+
 ## Commit & Pull Request Guidelines
 
 - Use Conventional Commits (e.g., `fix: correct .dockerignore`, `build(deps): bump libfoo`) with imperative, present-tense subjects.
