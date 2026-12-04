@@ -297,6 +297,13 @@ void Device::query_max_temps() {
   // them, so feature-detect via the struct version macros and fall back to the
   // absolute thresholds otherwise.
 #if defined(nvmlTemperature_v1) && defined(nvmlMarginTemperature_v1)
+  const auto get_temperature = nvml_temperature_v();
+  const auto get_margin = nvml_margin_temperature();
+  if (get_temperature == nullptr || get_margin == nullptr) {
+    this->query_temp_thresholds();
+    return;
+  }
+
   // Preferred path (Ada and later): current temp + margin + per-domain TLIMITs.
   nvmlTemperature_t query_temp = {
       .version = nvmlTemperature_v1,
@@ -304,14 +311,14 @@ void Device::query_max_temps() {
   };
   nvmlMarginTemperature_t query_margin = {.version = nvmlMarginTemperature_v1};
 
-  auto temp_ret = nvmlDeviceGetTemperatureV(this->device, &query_temp);
-  auto margin_ret = nvmlDeviceGetMarginTemperature(this->device, &query_margin);
+  auto temp_ret = get_temperature(this->device, &query_temp);
+  auto margin_ret = get_margin(this->device, &query_margin);
   if (temp_ret != NVML_SUCCESS || margin_ret != NVML_SUCCESS) {
     // Pre-Ada GPUs (e.g. Turing) don't expose margin/TLIMIT values. Fall back
     // to the absolute thresholds, which lack the mem/gpu-freq domains.
     LOG_DEBUG(
-        "Margin temperature unsupported ({}); using temperature threshold",
-        nvml_error_string(margin_ret));
+        "Versioned temperature query failed ({}); using temperature threshold",
+        nvml_error_string(temp_ret != NVML_SUCCESS ? temp_ret : margin_ret));
     this->query_temp_thresholds();
     return;
   }
