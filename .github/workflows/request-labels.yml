@@ -1,0 +1,13 @@
+name: Request PR labels
+on: pull_request
+permissions: {}
+
+# Signal the default-branch labeler for PRs against any base, including forks.
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Request labels
+        run: echo "Requesting labels for PR $PR_NUMBER"
+        env:
+          PR_NUMBER: ${{ github.event.number }}

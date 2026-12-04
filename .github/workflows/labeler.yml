@@ -1,18 +1,37 @@
-name: 'Pull Request Labeler'
+name: Pull Request Labeler
 on:
-  - pull_request_target
+  workflow_run:
+    workflows: [Request PR labels]
+    types: [requested]
 
 jobs:
   triage:
+    if: github.event.workflow_run.event == 'pull_request'
     permissions:
       contents: read
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Run labeler
-        uses: actions/labeler@v7
+      - name: Find open PRs for this head
+        id: prs
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
+          result-encoding: string
+          script: |
+            // workflow_run.pull_requests can be empty for forks.
+            const run = context.payload.workflow_run;
+            const prs = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              head: `${run.head_repository.owner.login}:${run.head_branch}`,
+            });
+            return prs
+              .filter(pr => pr.head.repo?.id === run.head_repository.id && pr.head.sha === run.head_sha)
+              .map(pr => pr.number)
+              .join('\n');
+      - name: Sync labels
+        if: steps.prs.outputs.result != ''
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7
+        with:
+          pr-number: ${{ steps.prs.outputs.result }}
           sync-labels: true
-          repo-token: '${{ secrets.GITHUB_TOKEN }}'
