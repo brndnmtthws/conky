@@ -88,6 +88,14 @@ endforeach()
     set_tests_properties(x11_startup_fallback PROPERTIES
       TIMEOUT 45 LABELS "integration;x11")
 
+    if(BUILD_BUILTIN_CONFIG)
+      add_test(NAME bundled_output
+        COMMAND ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/test-bundled-output.py
+          $<TARGET_FILE:conky> $<BOOL:${BUILD_WAYLAND}>)
+      set_tests_properties(bundled_output PROPERTIES TIMEOUT 45 LABELS "integration;cli")
+    endif()
+
     if(OWN_WINDOW)
       add_executable(x11-test-probe x11-test-probe.cc)
       target_link_libraries(x11-test-probe PRIVATE ${X11_LIBRARIES})

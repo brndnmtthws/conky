@@ -283,10 +283,8 @@ std::optional<output_t> choose_primary(const std::set<output_t> &requested,
   return std::nullopt;
 }
 
-// Collapses multiple requested primaries to one, by session viability. Warns
-// only when the user picked nothing *but* primaries; combined with other
-// outputs (e.g. {x11, wayland, http}) the multi-primary set is an intentional
-// "auto-pick a GUI, keep the rest" config and reduces silently.
+// A request for both GUI backends lets the session choose the window system.
+// Warn when a primary-only list also asks for the full-screen terminal UI.
 void reduce_to_single_primary(std::set<output_t> &outputs,
                               conky::info::display_session session) {
   std::set<output_t> requested_primaries;
@@ -295,16 +293,12 @@ void reduce_to_single_primary(std::set<output_t> &outputs,
   }
   if (requested_primaries.size() <= 1) { return; }
 
-  if (outputs.size() == requested_primaries.size()) {
+  if (outputs.size() == requested_primaries.size() &&
+      requested_primaries.contains(output_t::NCURSES)) {
     LOG_WARNING(
         "only a single primary output may be used at a time, you picked: {}; "
         "selection will be reduced based on current session",
         join(requested_primaries));
-    if (!requested_primaries.contains(output_t::NCURSES)) {
-      LOG_INFO(
-          "you can omit `output_backend` and `out_to_*` settings to have conky "
-          "pick between Wayland/X11 automatically based on active session");
-    }
   }
 
   std::optional<output_t> keep = choose_primary(outputs, session);
