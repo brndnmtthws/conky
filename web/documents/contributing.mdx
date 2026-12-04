@@ -43,9 +43,9 @@ tests for them. Additional tests for existing code are also welcome.
 
 ## Website link checks
 
-From `web/`, run `bun install --frozen-lockfile` and `bun run build`.
-With [lychee 0.24.2](https://github.com/lycheeverse/lychee/releases/tag/lychee-v0.24.2)
-on your PATH, run `bun run check:export-links` to check links and anchors in
-every exported HTML page. The check resolves conky.cc links against the local
+With mise activated, run `mise install --locked bun lychee` to install the
+same tools as Web CI. From `web/`, run `bun install --frozen-lockfile`,
+`bun run build`, and `bun run check:export-links` to check links and anchors
+in every exported HTML page. The check resolves conky.cc links against the local
 export and skips external sites. Run `sh scripts/test-export-links.sh` when
 changing the checker configuration.
