@@ -44,6 +44,8 @@ NIX_FILES = {
     "/nix/**",
 }
 WEB_DOC_FILES = {
+    "/mise.lock",
+    "/mise.toml",
     "/doc/**",
     "/web/**",
 }

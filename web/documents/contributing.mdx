@@ -40,3 +40,12 @@ from the repository root to enable the hooks.
 Conky uses the [Catch2](https://github.com/catchorg/Catch2) unit testing
 framework. If you add new functions or methods, please consider adding unit
 tests for them. Additional tests for existing code are also welcome.
+
+## Website link checks
+
+With mise activated, run `mise install --locked bun lychee` to install the
+same tools as Web CI. From `web/`, run `bun install --frozen-lockfile`,
+`bun run build`, and `bun run check:export-links` to check links and anchors
+in every exported HTML page. The check resolves conky.cc links against the local
+export and skips external sites. Run `sh scripts/test-export-links.sh` when
+changing the checker configuration.

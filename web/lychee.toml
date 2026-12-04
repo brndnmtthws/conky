@@ -1,0 +1,9 @@
+offline = true
+include_fragments = "anchor-only"
+fallback_extensions = ["html"]
+index_files = ["index.html"]
+
+# Next's export is gitignored. Read every HTML page, including unlinked pages.
+extensions = ["html"]
+no_ignore = true
+hidden = true

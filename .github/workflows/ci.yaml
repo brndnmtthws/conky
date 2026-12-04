@@ -386,10 +386,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Use Bun package manager
-        uses: oven-sh/setup-bun@v2
+      - name: Install web tools
+        uses: jdx/mise-action@v5
         with:
-          bun-version-file: web/package.json
+          install_args: --locked bun lychee
       - name: Install web dependencies
         # Retry a transient download failure without relaxing integrity checks.
         run: bun install --frozen-lockfile || bun install --frozen-lockfile
@@ -398,6 +398,11 @@ jobs:
         working-directory: web
       - run: bun run build
         working-directory: web
+      - name: Check exported links and fragments
+        working-directory: web
+        run: |
+          sh scripts/test-export-links.sh
+          bun run check:export-links
       - run: bun run e2e:headless
         working-directory: web
 
