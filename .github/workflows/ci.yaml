@@ -416,7 +416,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: nixbuild/nix-quick-install-action@v35
+      - uses: nixbuild/nix-quick-install-action@v36
       - name: Restore and cache Nix store
         uses: nix-community/cache-nix-action@v7
         with:
