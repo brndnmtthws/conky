@@ -101,6 +101,33 @@ static std::string nvml_error_string(nvmlReturn_t ret) {
   return fmt::format("NVML error code {}", static_cast<int>(ret));
 }
 
+// Resolve optional entry points on the real driver, not the bundled stub:
+// the stub prints a diagnostic every time a missing symbol is called.
+template <typename Function>
+static Function nvml_optional_symbol(const char* name) {
+  void* handle = nvml_driver();
+  if (handle == nullptr) { return nullptr; }
+  return reinterpret_cast<Function>(dlsym(handle, name));
+}
+
+#if defined(nvmlTemperature_v1)
+static auto nvml_temperature_v() {
+  static const auto function =
+      nvml_optional_symbol<decltype(&nvmlDeviceGetTemperatureV)>(
+          "nvmlDeviceGetTemperatureV");
+  return function;
+}
+#endif
+
+#if defined(nvmlTemperature_v1) && defined(nvmlMarginTemperature_v1)
+static auto nvml_margin_temperature() {
+  static const auto function =
+      nvml_optional_symbol<decltype(&nvmlDeviceGetMarginTemperature)>(
+          "nvmlDeviceGetMarginTemperature");
+  return function;
+}
+#endif
+
 void init_nvml() {
   // Only attempt initialization once: a failed nvmlInit must not be retried on
   // every query, or the NVML stub re-prints its loader banner each tick.
@@ -522,7 +549,9 @@ std::optional<int> Device::get_gpu_temp() const {
       .version = nvmlTemperature_v1,
       .sensorType = NVML_TEMPERATURE_GPU,
   };
-  if (nvmlDeviceGetTemperatureV(this->device, &query_temp) == NVML_SUCCESS) {
+  if (const auto get_temperature = nvml_temperature_v();
+      get_temperature != nullptr &&
+      get_temperature(this->device, &query_temp) == NVML_SUCCESS) {
     return query_temp.temperature;
   }
 #endif
