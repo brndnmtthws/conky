@@ -18,6 +18,7 @@
     "dev": "bun run write-search-index && next dev",
     "dev:watch": "bun run write-search-index && next-remote-watch ./documents",
     "build": "bun run write-search-index && next build",
+    "check:export-links": "bun scripts/check-export-links.mjs",
     "start": "serve out --no-port-switching",
     "lint": "eslint .",
     "e2e": "start-server-and-test \"bun run dev\" http://localhost:3000 \"cypress open --e2e\"",

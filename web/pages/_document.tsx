@@ -15,7 +15,7 @@ class MyDocument extends Document {
     return (
       <Html lang="en" className="theme-compiled" suppressHydrationWarning>
         <Head>
-          <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+          <link rel="icon" href="/favicon.png" type="image/png" />
           <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         </Head>
         <body className="antialiased leading-base">
