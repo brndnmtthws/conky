@@ -20,11 +20,13 @@ export interface DocItem {
   desc_html: string
   default: string | undefined
   args: string[]
+  /** First release that includes the entry, or "unreleased". */
+  added_since?: string
   /** Version the setting was deprecated in, e.g. "1.24.3". */
   deprecated_since?: string
   /** Version the setting was removed in, e.g. "1.23.0". */
   removed_since?: string
-  /** Derived lifecycle marker; computed from the `*_since` fields. */
+  /** Derived status based on the deprecation and removal versions. */
   status?: 'deprecated' | 'removed'
 }
 

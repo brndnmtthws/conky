@@ -16,6 +16,8 @@ The supported documentation fields are:
 - `desc`: a markdown-formatted description of the thing
 - `args`: optional list of arguments
 - `default`: an optional default value, if applicable
+- `added_since`: first Conky release that includes a config setting or variable.
+  The website and man page display this as “Added in” with the version.
 - `deprecated_since`: optional version string (e.g. `"1.24.3"`) marking the
   release in which the entry was deprecated. When set, the entry is rendered as
   deprecated and `desc` is treated as migration guidance (what to use instead)
@@ -24,6 +26,17 @@ The supported documentation fields are:
   entry was removed. Takes precedence over `deprecated_since` (a setting may be
   deprecated in one release and removed in a later one). Omit both for settings
   that are in active use.
+
+## Version metadata
+
+Set `added_since` in the same PR that introduces a config setting or variable.
+Use a quoted version such as `added_since: "1.28.0"` for a known target release,
+or `added_since: unreleased` while the target is undecided. Before tagging a
+release, confirm the version for entries shipping for the first time and
+replace any `unreleased` values on those entries.
+
+Leave the field absent on older entries whose introduction version has not been
+verified. Keep the original value when updating or deprecating an entry.
 
 ## Updating docs
 

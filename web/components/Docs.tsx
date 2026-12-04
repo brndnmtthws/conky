@@ -141,6 +141,13 @@ export default function Docs({ docs, braces, assign }: DocsProps) {
                     <code>&#125;</code>
                   )}
                 </h2>
+                {doc.added_since && (
+                  <span className="align-middle rounded bg-line px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-muted">
+                    {doc.added_since === 'unreleased'
+                      ? 'Unreleased'
+                      : `Added in ${doc.added_since}`}
+                  </span>
+                )}
                 {doc.status === 'deprecated' && (
                   <span
                     className="align-middle rounded px-2 py-0.5 text-xs font-semibold uppercase tracking-wide bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-200"

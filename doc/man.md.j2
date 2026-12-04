@@ -233,7 +233,7 @@ file.
 {% for item in config_settings['values'] %}
 **{{ item.name }}** {% if item.args %}**{{ item.args | join(" ") }}**{% endif %}
 
-:   {% if item.removed_since %}*(Removed in {{ item.removed_since }}.)* {% elif item.deprecated_since %}*(Deprecated since {{ item.deprecated_since }}.)* {% endif %}{{ item.desc | emoji_yesno | indent(width=4) }}
+:   {% if item.added_since == 'unreleased' %}*(Unreleased.)* {% elif item.added_since %}*(Added in {{ item.added_since }}.)* {% endif %}{% if item.removed_since %}*(Removed in {{ item.removed_since }}.)* {% elif item.deprecated_since %}*(Deprecated since {{ item.deprecated_since }}.)* {% endif %}{{ item.desc | emoji_yesno | indent(width=4) }}
 {%- if item.default %}
 
     Default: {{ item.default }}
@@ -247,7 +247,7 @@ file.
 {% for item in variables['values'] %}
 **{{ item.name }}** {% if item.args %}**{{ item.args | join(" ") }}**{% endif %}
 
-:   {% if item.removed_since %}*(Removed in {{ item.removed_since }}.)* {% elif item.deprecated_since %}*(Deprecated since {{ item.deprecated_since }}.)* {% endif %}{{ item.desc | emoji_yesno | indent(width=4) }}
+:   {% if item.added_since == 'unreleased' %}*(Unreleased.)* {% elif item.added_since %}*(Added in {{ item.added_since }}.)* {% endif %}{% if item.removed_since %}*(Removed in {{ item.removed_since }}.)* {% elif item.deprecated_since %}*(Deprecated since {{ item.deprecated_since }}.)* {% endif %}{{ item.desc | emoji_yesno | indent(width=4) }}
 {%- if item.default %}
 
     Default: {{ item.default }}
