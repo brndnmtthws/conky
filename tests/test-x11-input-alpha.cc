@@ -592,9 +592,8 @@ TEST_CASE("x11_input_alpha_images", "[x11][integration][x11_input]") {
     render_images(16, 16);
     context.pixel(13, 12, 0xff123456);  // Opaque non-image pixel.
     context.swap();
-    check_input_region([](int x, int y) {
-      return image_input(x, y) || (x >= 12 && y >= 12);
-    });
+    check_input_region(
+        [](int x, int y) { return image_input(x, y) || (x >= 12 && y >= 12); });
   }
   context.check_errors();
 }

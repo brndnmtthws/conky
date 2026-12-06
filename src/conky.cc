@@ -678,7 +678,7 @@ void generate_text_internal(char *p, int p_max_size, struct text_object root) {
 }
 
 void evaluate(const char *text, char *p, int p_max_size) {
-  struct text_object subroot {};
+  struct text_object subroot{};
 
   /**
    * Consider expressions like: ${execp echo '${execp echo hi}'}
@@ -1963,7 +1963,7 @@ static void activate_runtime(const std::string &text,
 /* reload the config file */
 static void reload_config() {
   auto _scope = LOG_SCOPE("reload_config");
-  struct stat sb {};
+  struct stat sb{};
   if ((stat(current_config.c_str(), &sb) != 0) ||
       (!S_ISREG(sb.st_mode) && !S_ISLNK(sb.st_mode))) {
     LOG_WARNING(
@@ -2195,7 +2195,7 @@ inline void reset_optind() {
 
 void set_current_config() {
   /* load current_config, CONFIG_FILE or SYSTEM_CONFIG_FILE */
-  struct stat s {};
+  struct stat s{};
 
   if (current_config.empty()) {
     /* Try to use personal config file first */
@@ -2450,8 +2450,7 @@ void initialisation(int argc, char **argv) {
 
 static void activate_runtime(const std::string &text,
                              const conky::display_reload *replacement) {
-  struct sigaction act {
-  }, oact{};
+  struct sigaction act{}, oact{};
 
   conky::set_config_settings(*state);
 
