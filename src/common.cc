@@ -238,8 +238,11 @@ std::filesystem::path config_resource_path::fallback_if_missing() const {
   }
   // Do not replace an existing file that the loader could not read or parse.
   std::error_code error;
-  std::filesystem::symlink_status(primary, error);
-  if (error != std::errc::no_such_file_or_directory) { return {}; }
+  if (std::filesystem::symlink_status(primary, error).type() !=
+          std::filesystem::file_type::not_found ||
+      error == std::errc::not_a_directory) {
+    return {};
+  }
   return std::filesystem::weakly_canonical(
       current_config.parent_path() / relative, error);
 }
