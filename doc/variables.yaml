@@ -1176,8 +1176,11 @@ values:
       - (number)
   - name: image
     desc: |-
-      Renders an image from the path specified using Imlib2. Takes
-      4 optional arguments: a position, a size, a no-cache switch, and a
+      Renders an image from the specified path using Imlib2. If a relative
+      path is missing from the working directory, Conky tries it relative to
+      the config file's directory. Absolute paths do not use this fallback.
+
+      Takes 4 optional arguments: a position, a size, a no-cache switch, and a
       cache flush interval. Changing the x,y position will move the position
       of the image, and changing the WxH will scale the image. If you
       specify the no-cache flag (-n), the image will not be cached.

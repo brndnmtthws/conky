@@ -156,9 +156,15 @@ double get_realtime() {
   return tv.tv_sec + (tv.tv_nsec * 1e-9);
 }
 
+namespace {
+struct expanded_file_path {
+  std::filesystem::path canonical;
+  std::filesystem::path expanded;
+};
+
 #if defined(_POSIX_C_SOURCE) && !defined(__OpenBSD__) && !defined(__HAIKU__)
-std::filesystem::path to_real_path(const std::string &source,
-                                   bool allow_commands) {
+expanded_file_path expand_file_path(const std::string &source,
+                                    bool allow_commands) {
   wordexp_t p;
   std::string checked = std::string(source);
   std::string::size_type n = 0;
@@ -169,16 +175,17 @@ std::filesystem::path to_real_path(const std::string &source,
   if (wordexp(checked.c_str(), &p, allow_commands ? 0 : WRDE_NOCMD) != 0) {
     return {};
   }
-  const std::string resolved_path = p.we_wordc ? p.we_wordv[0] : "";
+  std::filesystem::path path = p.we_wordc ? p.we_wordv[0] : "";
   wordfree(&p);
-  if (resolved_path.empty()) { return {}; }
-  return std::filesystem::weakly_canonical(resolved_path);
+  if (path.empty()) { return {}; }
+  auto canonical = std::filesystem::weakly_canonical(path);
+  return {std::move(canonical), std::move(path)};
 }
 #else
 // TODO: Use this implementation once it's finished.
 // `wordexp` calls shell which is inconsistent across different environments.
-std::filesystem::path to_real_path(const std::string &source,
-                                   bool /*allow_commands*/) {
+expanded_file_path expand_file_path(const std::string &source,
+                                    bool /*allow_commands*/) {
   /*
   Wordexp (via default shell) does:
   - [x] tilde substitution `~`
@@ -199,17 +206,46 @@ std::filesystem::path to_real_path(const std::string &source,
   - canonicalization added
   */
   try {
-    std::string input = tilde_expand(source);
-    std::string expanded = variable_substitute(input);
-    std::filesystem::path absolute = std::filesystem::absolute(expanded);
-    return std::filesystem::weakly_canonical(absolute);
+    std::filesystem::path path = variable_substitute(tilde_expand(source));
+    auto canonical =
+        std::filesystem::weakly_canonical(std::filesystem::absolute(path));
+    return {std::move(canonical), std::move(path)};
   } catch (const std::filesystem::filesystem_error &e) {
     // file not found or permission issues
     LOG_WARNING("can't canonicalize path '{}': {}", source, e.what());
-    return source;
+    return {source, {}};
   }
 }
 #endif
+}  // namespace
+
+std::filesystem::path to_real_path(const std::string &source,
+                                   bool allow_commands) {
+  return expand_file_path(source, allow_commands).canonical;
+}
+
+config_resource_path resolve_config_resource(const std::string &source,
+                                             bool allow_commands) {
+  auto [canonical, expanded] = expand_file_path(source, allow_commands);
+  if (expanded.is_absolute()) { expanded.clear(); }
+  return {std::move(canonical), std::move(expanded)};
+}
+
+std::filesystem::path config_resource_path::fallback_if_missing() const {
+  if (relative.empty() || !current_config.has_parent_path() ||
+      current_config == "/dev/stdin") {
+    return {};
+  }
+  // Do not replace an existing file that the loader could not read or parse.
+  std::error_code error;
+  if (std::filesystem::symlink_status(primary, error).type() !=
+          std::filesystem::file_type::not_found ||
+      error == std::errc::not_a_directory) {
+    return {};
+  }
+  return std::filesystem::weakly_canonical(
+      current_config.parent_path() / relative, error);
+}
 
 int open_fifo(const char *file, int *reported) {
   int fd = 0;

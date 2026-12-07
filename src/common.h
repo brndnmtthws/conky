@@ -74,6 +74,18 @@ std::size_t scan_cpu_index(const char *str);
 /// - `$HOME/a/b/../c/../../conky` -> `/home/conky_user/conky`
 std::filesystem::path to_real_path(const std::string &source,
                                    bool allow_commands = true);
+
+// Paths to resources shipped with a config. Try primary with the existing
+// loader first; only ask for the config-relative candidate if that fails.
+struct config_resource_path {
+  std::filesystem::path primary;
+  std::filesystem::path relative;
+
+  std::filesystem::path fallback_if_missing() const;
+};
+
+config_resource_path resolve_config_resource(const std::string &source,
+                                             bool allow_commands = true);
 FILE *open_file(const char *file, int *reported);
 int open_fifo(const char *file, int *reported);
 

@@ -21,6 +21,9 @@
 #include <Imlib2.h>
 #include <unistd.h>
 
+#include <filesystem>
+#include <fstream>
+
 #include "conky-imlib2.h"
 #endif
 #include "lua/lua-config.hh"
@@ -493,9 +496,11 @@ struct imlib_test_image {
   //   x 12-15 y 0-7: opaque black        -> no input (renders as 0x00000000,
   //                                         like transparent/cleared pixels)
   //   rest    fully transparent          -> no input
-  imlib_test_image()
-      : path("/tmp/conky-x11-input-alpha-" + std::to_string(getpid()) +
-             ".png") {
+  explicit imlib_test_image(
+      std::string filename = "/tmp/conky-x11-input-alpha-" +
+                             std::to_string(getpid()) + ".png",
+      DATA32 foreground = 0xffff0000)
+      : path(std::move(filename)) {
     Imlib_Image image = imlib_create_image(16, 16);
     REQUIRE(image != nullptr);
     imlib_context_set_image(image);
@@ -505,7 +510,7 @@ struct imlib_test_image {
       for (int x = 0; x < 16; ++x) {
         DATA32 value = 0x00000000;
         if (x < 8) {
-          value = 0xffff0000;
+          value = foreground;
         } else if (x < 12 && y < 4) {
           value = 0x8000ff00;
         } else if (x >= 12 && y < 8) {
@@ -533,7 +538,74 @@ void render_images(int width, int height) {
 }
 
 bool image_input(int x, int y) { return x < 8 || (x < 12 && y < 4); }
+
+struct image_lookup_directory {
+  std::filesystem::path saved_cwd = std::filesystem::current_path();
+  std::filesystem::path saved_config = current_config;
+  char path[32] = "/tmp/conky_image_paths_XXXXXX";
+
+  image_lookup_directory() { REQUIRE(mkdtemp(path) != nullptr); }
+
+  ~image_lookup_directory() {
+    std::filesystem::current_path(saved_cwd);
+    current_config = std::move(saved_config);
+    std::filesystem::remove_all(path);
+  }
+};
 }  // namespace
+
+TEST_CASE("x11_image_lookup", "[x11][imlib][integration]") {
+  const char *test_display = std::getenv("CONKY_TEST_X11_DISPLAY");
+  if (!test_display || !*test_display) {
+    SKIP("set CONKY_TEST_X11_DISPLAY to an isolated test X server");
+  }
+  alpha_test_context context(test_display);
+  context.require_support();
+  context.create(16, 16);
+  imlib_session session;
+
+  image_lookup_directory directory;
+  const std::filesystem::path root = directory.path;
+  const auto theme = root / "theme files";
+  const auto cwd = root / "cwd";
+  std::filesystem::create_directory(theme);
+  std::filesystem::create_directory(cwd);
+  std::filesystem::current_path(cwd);
+  current_config = "../theme files/conky.conf";
+  imlib_test_image fallback((theme / "image.png").string());
+
+  const auto render_pixel = [&](const char *args) {
+    cimlib_add_image(args);
+    context.clear();
+    render_images(16, 16);
+    context.check_errors();
+    auto destroy = [](XImage *pixels) { XDestroyImage(pixels); };
+    std::unique_ptr<XImage, decltype(destroy)> pixels(
+        XGetImage(display, window.drawable, 0, 0, 1, 1, AllPlanes, ZPixmap),
+        destroy);
+    REQUIRE(pixels != nullptr);
+    return XGetPixel(pixels.get(), 0, 0) & 0xffffffUL;
+  };
+
+  SECTION("missing_relative_image_uses_config_directory") {
+    CHECK(render_pixel("image.png -n") == 0xff0000);
+  }
+
+  SECTION("working_directory_wins_when_both_images_exist") {
+    imlib_test_image primary("image.png", 0xff00ff00);
+    CHECK(render_pixel("image.png -n") == 0x00ff00);
+  }
+
+  SECTION("invalid_working_directory_file_is_not_replaced") {
+    std::ofstream("image.png") << "not an image";
+    CHECK(render_pixel("image.png -n") == 0);
+  }
+
+  SECTION("missing_absolute_image_does_not_use_config_directory") {
+    const auto args = (cwd / "image.png").string() + " -n";
+    CHECK(render_pixel(args.c_str()) == 0);
+  }
+}
 
 TEST_CASE("x11_input_alpha_images", "[x11][integration][x11_input]") {
   const char *test_display = std::getenv("CONKY_TEST_X11_DISPLAY");

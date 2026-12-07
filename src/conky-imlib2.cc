@@ -47,13 +47,12 @@
 #endif
 
 struct image_list_s {
-  char name[1024];
-  Imlib_Image image;
-  int x, y, w, h;
-  int wh_set;
-  char no_cache;
-  int flush_interval;
-  struct image_list_s *next;
+  config_resource_path path;
+  int x = 0, y = 0, w = 0, h = 0;
+  int wh_set = 0;
+  char no_cache = 0;
+  int flush_interval = 0;
+  image_list_s *next = nullptr;
 };
 
 struct image_list_s *image_list_start, *image_list_end;
@@ -92,6 +91,12 @@ void cimlib_create_context() {
   imlib_set_color_usage(256);
   /* dither for depths < 24bpp */
   imlib_context_set_dither(1);
+}
+
+Imlib_Image cimlib_load_image(const config_resource_path &path) {
+  if (auto loaded = imlib_load_image(path.primary.c_str())) { return loaded; }
+  const auto fallback = path.fallback_if_missing();
+  return fallback.empty() ? nullptr : imlib_load_image(fallback.c_str());
 }
 }  // namespace
 
@@ -139,21 +144,17 @@ void cimlib_cleanup() {
 }
 
 void cimlib_add_image(const char *args) {
-  struct image_list_s *cur = nullptr;
+  char name[1024];
   const char *tmp;
 
-  cur = new image_list_s{};
-
-  if (sscanf(args, "%1023s", cur->name) == 0) {
+  if (sscanf(args, "%1023s", name) != 1) {
     LOG_ERROR(
         "invalid args for $image, format is '<path to image> (-p x,y) (-s WxH) "
         "(-n) (-f interval)' (got '{}')",
         args);
-    delete cur;
     return;
   }
-  strncpy(cur->name, to_real_path(cur->name).c_str(), 1024);
-  cur->name[1023] = 0;
+  auto *cur = new image_list_s{resolve_config_resource(name)};
   //
   // now we check for optional args
   tmp = strstr(args, "-p ");
@@ -213,21 +214,22 @@ static void cimlib_draw_image(struct image_list_s *cur, int *clip_x,
     imlib_context_set_drawable(window.drawable);
   }
 
-  image = imlib_load_image(cur->name);
+  image = cimlib_load_image(cur->path);
   if (image == nullptr) {
-    if (rep == 0) { LOG_ERROR("unable to load image '{}'", cur->name); }
+    if (rep == 0) { LOG_ERROR("unable to load image '{}'", cur->path.primary); }
     rep = 1;
     return;
   }
   rep = 0; /* reset so disappearing images are reported */
 
+  imlib_context_set_image(image);
+
   LOG_DEBUG(
       "drawing image '{}' at ({},{}) scaled to {}x{}, cache interval {} "
       "(no_cache {})",
-      cur->name, cur->x, cur->y, cur->w, cur->h, cur->flush_interval,
-      cur->no_cache);
+      imlib_image_get_filename(), cur->x, cur->y, cur->w, cur->h,
+      cur->flush_interval, cur->no_cache);
 
-  imlib_context_set_image(image);
   /* turn alpha channel on */
   imlib_image_set_has_alpha(1);
   w = imlib_image_get_width();
@@ -277,9 +279,9 @@ void cimlib_draw_image_cairo(cairo_t *cr, struct image_list_s *cur, int x,
   static int rep = 0;
   time_t now = time(nullptr);
 
-  Imlib_Image img = imlib_load_image(cur->name);
+  Imlib_Image img = cimlib_load_image(cur->path);
   if (img == nullptr) {
-    if (rep == 0) { LOG_ERROR("unable to load image '{}'", cur->name); }
+    if (rep == 0) { LOG_ERROR("unable to load image '{}'", cur->path.primary); }
     rep = 1;
     return;
   }
@@ -297,14 +299,15 @@ void cimlib_draw_image_cairo(cairo_t *cr, struct image_list_s *cur, int x,
   LOG_DEBUG(
       "drawing image '{}' via cairo at ({},{}) scaled to {}x{}, cache interval "
       "{} (no_cache {})",
-      cur->name, cur->x, cur->y, cur->w, cur->h, cur->flush_interval,
-      cur->no_cache);
+      imlib_image_get_filename(), cur->x, cur->y, cur->w, cur->h,
+      cur->flush_interval, cur->no_cache);
 
   if (w > 0 && h > 0 && cur->w > 0 && cur->h > 0) {
     const int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w);
     const DATA32 *data = imlib_image_get_data_for_reading_only();
     if (stride < 0 || data == nullptr) {
-      LOG_ERROR("unable to read image '{}' for cairo", cur->name);
+      LOG_ERROR("unable to read image '{}' for cairo",
+                imlib_image_get_filename());
       imlib_free_image();
       return;
     }
@@ -353,7 +356,8 @@ void cimlib_draw_image_cairo(cairo_t *cr, struct image_list_s *cur, int x,
 
       cairo_pattern_destroy(pattern);
     } else {
-      LOG_ERROR("unable to create cairo surface for image '{}': {}", cur->name,
+      LOG_ERROR("unable to create cairo surface for image '{}': {}",
+                imlib_image_get_filename(),
                 cairo_status_to_string(cairo_surface_status(surface)));
     }
     cairo_surface_destroy(surface);
