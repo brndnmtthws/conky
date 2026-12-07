@@ -37,16 +37,16 @@
 
 namespace {
 struct file_limit_guard {
-  struct rlimit original {};
+  struct rlimit original{};
 
   ~file_limit_guard() { setrlimit(RLIMIT_NOFILE, &original); }
 };
 
 void check_frequency_recovery(void (*print)(struct text_object *, char *,
                                             unsigned int)) {
-  struct text_object first {};
+  struct text_object first{};
   first.data.i = 1;
-  struct text_object second {};
+  struct text_object second{};
   second.data.i = 2;
   char output[64] = {};
 
@@ -54,7 +54,7 @@ void check_frequency_recovery(void (*print)(struct text_object *, char *,
   print(&first, output, sizeof(output));
   REQUIRE(std::strlen(output) > 0);
 
-  struct rlimit original {};
+  struct rlimit original{};
   REQUIRE(getrlimit(RLIMIT_NOFILE, &original) == 0);
   file_limit_guard guard{original};
   struct rlimit exhausted = original;

@@ -101,7 +101,7 @@ std::filesystem::path xdg_script_directory() {
 }
 
 bool file_exists(const std::filesystem::path &path) {
-  struct stat info {};
+  struct stat info{};
   return stat(path.c_str(), &info) == 0;
 }
 
