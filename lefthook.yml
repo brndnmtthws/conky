@@ -15,7 +15,8 @@ pre-commit:
       glob: '*.{ts,tsx,js,jsx}'
     cpp-formatter:
       run: |
-        clang-format -i {staged_files} \
+        formatter="$(mise which clang-format)" \
+          && "$formatter" -i {staged_files} \
           && git add {staged_files}
       glob: '*.{c,cc,cxx,cpp,h,hh,hpp,hxx}'
     misc-linter:
