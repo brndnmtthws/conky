@@ -306,7 +306,8 @@ void cimlib_draw_image_cairo(cairo_t *cr, struct image_list_s *cur, int x,
     const int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, w);
     const DATA32 *data = imlib_image_get_data_for_reading_only();
     if (stride < 0 || data == nullptr) {
-      LOG_ERROR("unable to read image '{}' for cairo", cur->name);
+      LOG_ERROR("unable to read image '{}' for cairo",
+                imlib_image_get_filename());
       imlib_free_image();
       return;
     }
@@ -355,7 +356,8 @@ void cimlib_draw_image_cairo(cairo_t *cr, struct image_list_s *cur, int x,
 
       cairo_pattern_destroy(pattern);
     } else {
-      LOG_ERROR("unable to create cairo surface for image '{}': {}", cur->name,
+      LOG_ERROR("unable to create cairo surface for image '{}': {}",
+                imlib_image_get_filename(),
                 cairo_status_to_string(cairo_surface_status(surface)));
     }
     cairo_surface_destroy(surface);
