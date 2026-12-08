@@ -1,8 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=conky
+GenericName=Desktop System Monitor
+GenericName[ru]=Системный монитор для рабочего стола
+Comment=Show system information on the desktop
+Comment[ru]=Показывает сведения о системе на рабочем столе
 Exec=conky --daemonize --pause=1
 StartupNotify=false
 Terminal=false
 Icon=conky-logomark-violet
 Categories=System;Monitor;
+Keywords=system;monitor;widget;cpu;memory;network;
+Keywords[ru]=system;monitor;widget;cpu;memory;network;система;монитор;виджет;процессор;память;сеть;
