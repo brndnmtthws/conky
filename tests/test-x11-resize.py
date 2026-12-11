@@ -212,6 +212,34 @@ class X11Resize(unittest.TestCase):
     def test_normal_grows_and_shrinks_after_obsolete_notification(self):
         self.grow_and_shrink_after_notification("normal")
 
+    @unittest.skipUnless(os.environ.get("CONKY_TEST_CAIRO_MODULES"),
+                         "requires the X11 Lua Cairo bindings")
+    def test_cairo_draws_into_new_area_after_external_resize(self):
+        script = self.path / "draw.lua"
+        script.write_text("""
+require 'cairo'
+function conky_draw()
+    local surface = conky_surface()
+    if not surface then return end
+    local cr = cairo_create(surface)
+    cairo_set_source_rgb(cr, 1, 0, 0)
+    cairo_rectangle(cr, 300, 20, 10, 10)
+    cairo_fill(cr)
+    cairo_destroy(cr)
+end
+""")
+        modules = os.environ["CONKY_TEST_CAIRO_MODULES"]
+        with mock.patch.dict(ENVIRONMENT, LUA_CPATH=f"{modules}/lib?.so;;"):
+            initial = self.start("normal", settings=(
+                f"minimum_height=60, lua_load='{script}', lua_draw_hook_pre='draw',"
+            ), text="")
+        self.assertLess(initial["width"], 300)
+        self.assertFalse(initial["text"])
+        self.probe("--resize", initial["id"], 400, 100)
+        # With no native text, the probe sees non-uniform pixels only when
+        # the Lua hook paints its rectangle beyond the original right edge.
+        self.wait_for(lambda w: w["width"] == 400 and w["text"])
+
     def check_external_size_stays_fixed(self, alignment):
         initial = self.start("normal", alignment)
         self.probe("--resize", initial["id"], 170, 50)

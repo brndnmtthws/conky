@@ -114,6 +114,11 @@ endforeach()
       set_tests_properties(x11_resize PROPERTIES
         TIMEOUT 45 SKIP_RETURN_CODE 77 LABELS "integration;x11"
         RESOURCE_LOCK x11_test_display)
+      if(BUILD_LUA_CAIRO_XLIB AND BUILD_XDBE)
+        add_dependencies(test-conky conky-cairo)
+        set_property(TEST x11_resize APPEND PROPERTY ENVIRONMENT
+          "CONKY_TEST_CAIRO_MODULES=$<TARGET_FILE_DIR:conky-cairo>")
+      endif()
       if(HAVE_XRANDR)
         find_program(XRANDR xrandr)
         if(XRANDR)

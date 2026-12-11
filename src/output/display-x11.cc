@@ -277,7 +277,6 @@ bool display_output_x11::initialize() {
     }
   }
 #endif
-  update_surface();
   return true;
 }
 
@@ -285,6 +284,9 @@ bool display_output_x11::shutdown() {
 #ifdef BUILD_IMLIB2
   cimlib_deinit();
 #endif /* BUILD_IMLIB2 */
+#ifdef BUILD_LUA_CAIRO_XLIB
+  current_surface.reset();
+#endif
   deinit_x11();
   return true;
 }
@@ -1320,7 +1322,17 @@ void display_output_x11::draw_images() {
 
 std::weak_ptr<conky::draw_surface> display_output_x11::drawing_surface() {
 #ifdef BUILD_LUA_CAIRO_XLIB
-  if (!current_surface && display && window.drawable) { update_surface(); }
+  if (!display || !window.drawable || window.geometry.width() <= 0 ||
+      window.geometry.height() <= 0) {
+    return {};
+  }
+  // Xdbe keeps the same drawable name across swaps and external resizes.
+  auto *surface = current_surface.get();
+  if (!surface || cairo_xlib_surface_get_drawable(surface) != window.drawable ||
+      cairo_xlib_surface_get_width(surface) != window.geometry.width() ||
+      cairo_xlib_surface_get_height(surface) != window.geometry.height()) {
+    update_surface();
+  }
   return current_surface;
 #else
   return {};
