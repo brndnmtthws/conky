@@ -578,16 +578,7 @@ jobs:
       - name: Check AppImage and update metadata
         env:
           ASSET: ${{ steps.appimage.outputs.asset }}
-        run: |
-          "./$ASSET" --version
-          version=$("./$ASSET" --short-version)
-          "./$ASSET" --appimage-extract conky.desktop
-          grep -Fx "X-AppImage-Version=$version" squashfs-root/conky.desktop
-          grep -Fx "X-AppImage-Arch=${{ matrix.arch }}" squashfs-root/conky.desktop
-          pattern=${ASSET/"$version"/*}
-          "./$ASSET" --appimage-updateinformation | grep -Fx "gh-releases-zsync|brndnmtthws|conky|latest|$pattern.zsync"
-          grep -aFx "URL: $ASSET" "$ASSET.zsync"
-          grep -aFx "SHA-1: $(sha1sum "$ASSET" | cut -d ' ' -f1)" "$ASSET.zsync"
+        run: ./appimage/check.sh "$ASSET" "${{ matrix.arch }}"
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v7
         with:
