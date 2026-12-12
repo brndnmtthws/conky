@@ -565,35 +565,27 @@ jobs:
         continue-on-error: true
         run: .github/scripts/setup-sccache.sh --enable
       - name: Build AppImage
+        id: appimage
         run: ./appimage/build.sh --${{ matrix.mode }}
         env:
           APPIMAGE_BUILD_DIR: ${{ github.workspace }}/build
+          APPIMAGE_OS: ${{ matrix.os }}
           RELEASE: "${{ startsWith(github.ref, 'refs/tags/') && 'ON' || 'OFF' }}"
       - name: Show sccache stats
         if: steps.enable-sccache.outcome == 'success'
         continue-on-error: true
         run: sccache --show-stats
-      - run: ./conky-${{ matrix.arch }}.AppImage --version
-      - name: Set CONKY_VERSION
-        run: echo "CONKY_VERSION=$(./conky-${{ matrix.arch }}.AppImage --short-version)" | tee -a "${GITHUB_ENV}"
-      # The ubuntu-22.04 release AppImage is the canonical download: it links
-      # the oldest glibc, so it runs everywhere, and its bare name (stem
-      # "conky") makes the AppImage catalog bot select it deterministically
-      # instead of racing the newer per-OS release assets.
-      - name: Rename AppImage
-        run: |
-          if [ "${{ matrix.os }}" = "ubuntu-22.04" ] && [ "${{ matrix.mode }}" = "release" ]; then
-            ASSET="conky-${{ matrix.arch }}-v${{ env.CONKY_VERSION }}.AppImage"
-          else
-            ASSET="conky-${{ matrix.os }}-${{ matrix.arch }}-v${{ env.CONKY_VERSION }}-${{ matrix.mode }}.AppImage"
-          fi
-          mv conky-${{ matrix.arch }}.AppImage "$ASSET"
-          echo "ASSET_NAME=$ASSET" | tee -a "${GITHUB_ENV}"
+      - name: Check AppImage and update metadata
+        env:
+          ASSET: ${{ steps.appimage.outputs.asset }}
+        run: ./appimage/check.sh "$ASSET" "${{ matrix.arch }}"
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v7
         with:
-          path: '${{ env.ASSET_NAME }}'
-          name: '${{ env.ASSET_NAME }}'
+          path: |
+            ${{ steps.appimage.outputs.asset }}
+            ${{ steps.appimage.outputs.asset }}.zsync
+          name: '${{ steps.appimage.outputs.asset }}'
           if-no-files-found: error
           compression-level: 0
       - name: Upload man page artifact

@@ -87,6 +87,15 @@ download_asset() {
 # linuxdeploy/appimagetool publish per-arch AppImages; the tool names follow
 # uname -m (x86_64/aarch64), matching the runner architecture.
 TOOL_ARCH=$(uname -m)
+CONKY_VERSION=$(AppDir/usr/bin/conky --short-version)
+HOMEPAGE=https://github.com/brndnmtthws/conky
+cat >> AppDir/usr/share/applications/conky.desktop <<EOF
+X-AppImage-Homepage=$HOMEPAGE
+X-AppImage-Name=Conky
+X-AppImage-Arch=$TOOL_ARCH
+X-AppImage-UpdateURL=$HOMEPAGE
+EOF
+
 LINUXDEPLOY="linuxdeploy-${TOOL_ARCH}.AppImage"
 download_asset linuxdeploy/linuxdeploy "$LINUXDEPLOY"
 
@@ -111,15 +120,30 @@ chmod +x "${APPIMAGETOOL}"
 RUNTIME="runtime-${TOOL_ARCH}"
 download_asset AppImage/type2-runtime "$RUNTIME"
 
-appimagetool_args=(--runtime-file "$RUNTIME")
+# The oldest glibc release is the canonical download for the AppImage catalog.
+# Pin every other variant to its OS and mode when looking for updates.
+APPIMAGE_OS=${APPIMAGE_OS:-ubuntu-22.04}
+if [[ $APPIMAGE_OS == ubuntu-22.04 && $MODE == Release ]]; then
+    ASSET_PATTERN="conky-${TOOL_ARCH}-v*.AppImage"
+else
+    ASSET_PATTERN="conky-${APPIMAGE_OS}-${TOOL_ARCH}-v*-${MODE,,}.AppImage"
+fi
+ASSET=${ASSET_PATTERN/\*/$CONKY_VERSION}
+UPDATE_INFO="gh-releases-zsync|brndnmtthws|conky|latest|${ASSET_PATTERN}.zsync"
+appimagetool_args=(--runtime-file "$RUNTIME" --updateinformation "$UPDATE_INFO")
 
 GPG_KEY=C793F1BA
 if gpg --list-keys ${GPG_KEY}; then
     appimagetool_args+=(--sign --sign-key "$GPG_KEY")
 fi
-./"$APPIMAGETOOL" "${appimagetool_args[@]}" AppDir
+# VERSION sets X-AppImage-Version. Use the final filename so zsyncmake
+# records the correct download URL after appimagetool signs the image.
+VERSION="$CONKY_VERSION" ./"$APPIMAGETOOL" "${appimagetool_args[@]}" AppDir "$ASSET"
 
-mv conky*.AppImage "$OLD_CWD"
+mv "$ASSET" "$ASSET.zsync" "$OLD_CWD"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+fi
 
 # gzip & copy the man page, which will be attached to releases
 gzip doc/conky.1

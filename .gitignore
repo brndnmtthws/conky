@@ -47,6 +47,7 @@ src/colour-names.hh
 
 # Built AppImages
 /conky*.AppImage
+/conky*.AppImage.zsync
 /conky*.AppImage.sha256
 
 # Built manual
