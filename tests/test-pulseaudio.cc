@@ -6,6 +6,58 @@
 #include "data/audio/pulseaudio.h"
 #include "lua/lua-config.hh"
 
+TEST_CASE("pulseaudio default sink and card", "[pulseaudio][sink]") {
+  pulseaudio_default_results result{};
+  result.set_default_sink("speakers");
+  pa_sink_info sink{};
+  sink.name = "speakers";
+  sink.card = 0;  // Zero is a valid card index.
+  sink.mute = 1;
+  pa_cvolume_set(&sink.volume, 2, PA_VOLUME_NORM / 2);
+  REQUIRE(result.update_sink_info(sink));
+
+  pa_card_profile_info profile{};
+  profile.description = "Stereo";
+  pa_card_info card{};
+  card.name = "internal";
+  card.index = sink.card;
+  card.active_profile = &profile;
+  result.update_card_info(card);
+
+  SECTION("ordinary sink updates preserve the profile without another query") {
+    result.set_default_sink("speakers");
+    REQUIRE_FALSE(result.update_sink_info(sink));
+    REQUIRE(result.card_active_profile_description == "Stereo");
+    card.active_profile = nullptr;
+    result.update_card_info(card);
+    REQUIRE(result.card_active_profile_description.empty());
+  }
+  SECTION("a default switch rejects pending sink and card replies") {
+    result.set_default_sink("headphones");
+    REQUIRE_FALSE(result.update_sink_info(sink));
+    REQUIRE(result.sink_volume == 0);
+    REQUIRE(result.sink_mute == 0);
+    sink.name = "headphones";
+    sink.card = 8;
+    REQUIRE(result.update_sink_info(sink));
+    result.update_card_info(card);
+    REQUIRE(result.card_name.empty());
+    REQUIRE(result.card_active_profile_description.empty());
+
+    card.index = sink.card;
+    card.name = "headset";
+    result.update_card_info(card);
+    REQUIRE(result.card_name == "headset");
+    REQUIRE(result.card_active_profile_description == "Stereo");
+  }
+  SECTION("a replacement sink with no card clears the old profile") {
+    sink.card = PA_INVALID_INDEX;
+    REQUIRE_FALSE(result.update_sink_info(sink));
+    REQUIRE(result.card_name.empty());
+    REQUIRE(result.card_active_profile_description.empty());
+  }
+}
+
 TEST_CASE("pulseaudio source volume", "[pulseaudio][source_volume]") {
   pulseaudio_c audio;
   auto &result = audio.result;
