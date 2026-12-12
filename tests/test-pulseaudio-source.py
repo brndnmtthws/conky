@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check source volume and default switching using an isolated PulseAudio server.
+"""Check sink and source changes on an isolated PulseAudio server.
 
 Run with the Conky executable as the sole argument. Requires pulseaudio and
 pactl in PATH; does not connect to or modify the user's audio server.
@@ -46,7 +46,9 @@ def main():
             "conky.config = {out_to_console=true, out_to_x=false, "
             "background=false, update_interval=0.1, total_run_times=200};\n"
             "conky.text = [[source=${pa_source_volume}:"
-            "${if_pa_source_muted}muted${else}unmuted${endif}]];\n"
+            "${if_pa_source_muted}muted${else}unmuted${endif} "
+            "sink=${pa_sink_volume}:"
+            "${if_pa_sink_muted}muted${else}unmuted${endif}]];\n"
         )
         processes = []
         with (root / "server.log").open("w+") as server_log, (
@@ -82,6 +84,16 @@ def main():
 
                 pactl("set-source-volume", "conky_source_a", "25%")
                 pactl("set-source-volume", "conky_source_b", "75%")
+
+                def load_sink(name, volume):
+                    module = pactl("load-module", "module-null-sink",
+                                   f"sink_name={name}").strip()
+                    pactl("set-sink-volume", name, volume)
+                    return module
+
+                sink_a = load_sink("conky_sink_a", "30%")
+                sink_b = load_sink("conky_sink_b", "70%")
+                pactl("set-default-sink", "conky_sink_a")
                 client = subprocess.Popen(
                     [conky, "-c", str(config)], env=env,
                     stdout=subprocess.PIPE, stderr=conky_log,
@@ -91,10 +103,10 @@ def main():
                 selector.register(client.stdout, selectors.EVENT_READ)
                 received = b""
 
-                def expect(value):
+                def expect(value, device="source"):
                     nonlocal received
                     deadline = time.monotonic() + 5
-                    wanted = f"source={value}".encode()
+                    wanted = f"{device}={value}".encode()
                     while time.monotonic() < deadline:
                         for key, _ in selector.select(timeout=0.1):
                             data = os.read(key.fileobj.fileno(), 4096)
@@ -119,6 +131,22 @@ def main():
                 expect("60:unmuted")
                 pactl("set-default-source", "conky_source_a")
                 expect("10:muted")
+
+                expect("30:unmuted", "sink")
+                pactl("set-sink-volume", "conky_sink_a", "45%")
+                expect("45:unmuted", "sink")
+                pactl("set-sink-mute", "conky_sink_a", "1")
+                expect("45:muted", "sink")
+                pactl("set-default-sink", "conky_sink_b")
+                expect("70:unmuted", "sink")
+                pactl("unload-module", sink_b)
+                expect("45:muted", "sink")
+                pactl("unload-module", sink_a)
+                expect("0:unmuted", "sink")
+                load_sink("conky_sink_a", "55%")
+                expect("55:unmuted", "sink")
+                pactl("set-sink-volume", "conky_sink_a", "35%")
+                expect("35:unmuted", "sink")
                 selector.close()
             except Exception:
                 server_log.seek(0)

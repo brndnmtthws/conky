@@ -60,14 +60,19 @@ struct pulseaudio_default_results {
   std::string sink_description;
   std::string sink_active_port_name;
   std::string sink_active_port_description;
-  uint32_t sink_card;
+  uint32_t sink_card = PA_INVALID_INDEX;
   int sink_mute;
-  uint32_t sink_index;
+  uint32_t sink_index = PA_INVALID_INDEX;
   unsigned int sink_volume;  // percentage
+
+  void set_default_sink(const char *name);
+  // Returns true when the caller should query the new card.
+  bool update_sink_info(const pa_sink_info &info);
+  void update_card_info(const pa_card_info &info);
 
   // default source
   std::string source_name;
-  pa_source_state source_state;
+  pa_source_state source_state = PA_SOURCE_SUSPENDED;
   int source_mute;
   unsigned int source_volume;  // percentage, independent of mute
 
@@ -77,7 +82,6 @@ struct pulseaudio_default_results {
   // default card
   std::string card_active_profile_description;
   std::string card_name;
-  uint32_t card_index;
 };
 
 enum pulseaudio_state {
@@ -100,9 +104,7 @@ class pulseaudio_c {
         context(nullptr),
         cstate(PULSE_CONTEXT_INITIALIZING),
         ninits(0),
-        result({std::string(), std::string(), std::string(), std::string(), 0,
-                0, 0, 0, std::string(), PA_SOURCE_SUSPENDED, 0, 0,
-                std::string(), std::string(), 0}) {};
+        result{} {};
 };
 
 #endif /* _PULSEAUDIO_H */
