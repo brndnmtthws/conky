@@ -20,6 +20,12 @@ chmod +x ./conky-*.AppImage        # make it executable
 ./conky-*.AppImage                 # run
 ```
 
+To stop a backgrounded AppImage, select the running `conky` process in
+your process manager (`AppRun` in older builds). With `background = true`
+or `--daemonize`, Conky forks, so closing the original launcher does not
+stop the widget. Set `background = false` and omit `--daemonize` to keep
+Conky in the foreground.
+
 ### Nix Flake
 
 Available since v1.17.0 alongside the [nixpkgs package](https://github.com/NixOS/nixpkgs/blob/nixos-unstable/pkgs/os-specific/linux/conky/default.nix):

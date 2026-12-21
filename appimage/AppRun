@@ -1,0 +1,4 @@
+#!/bin/sh
+# Exec the real filename so Linux shows the running widget as "conky", not
+# "AppRun", in process managers. Do not leave an extra shell process.
+exec "${APPDIR:-$(dirname -- "$0")}/usr/bin/conky" "$@"
