@@ -108,6 +108,10 @@ chmod +x "${LINUXDEPLOY}"
   -i AppDir/usr/share/icons/hicolor/scalable/apps/conky-logomark-violet.svg \
   -d AppDir/usr/share/applications/conky.desktop
 
+# linuxdeploy creates an AppRun symlink. Replace it without following the link.
+rm AppDir/AppRun
+install -m 755 "$REPO_ROOT/appimage/AppRun" AppDir/AppRun
+
 # appimagetool requires a PNG or XPM for .DirIcon, rather than an SVG.
 cp "$REPO_ROOT/data/logo/conky-logomark-violet.png" AppDir/conky-logomark-violet.png
 
