@@ -43,7 +43,8 @@
 #include "../../logging.h"
 
 #ifndef SOCK_CLOEXEC
-#define SOCK_CLOEXEC O_CLOEXEC
+// fcntl() sets the flag on systems without it
+#define SOCK_CLOEXEC 0
 #endif /* SOCK_CLOEXEC */
 
 struct read_tcpip_data {
@@ -125,6 +126,7 @@ void print_tcp_ping(struct text_object *obj, char *p, unsigned int p_max_size) {
 
   if (sock != -1) {
     fcntl(sock, F_SETFL, O_NONBLOCK | fcntl(sock, F_GETFL));
+    fcntl(sock, F_SETFD, FD_CLOEXEC);
 
     FD_ZERO(&writefds);
     FD_SET(sock, &writefds);

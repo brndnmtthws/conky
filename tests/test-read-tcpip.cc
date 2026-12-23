@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <future>
 #include <memory>
 #include <string>
@@ -137,4 +138,23 @@ TEST_CASE("read_tcp and read_udp stay within the output buffer",
   REQUIRE(buffer[kBufferSize] == kGuard);
   REQUIRE(std::string(buffer.data()) ==
           std::string(std::min(reply_size, kBufferSize - 1), 'x'));
+}
+
+TEST_CASE("tcp_ping shows the time to connect", "[read_tcpip]") {
+  state = std::make_unique<lua::state>();
+  conky::export_symbols(*state);
+
+  std::array<char, kBufferSize> buffer{};
+  struct text_object obj{};
+  {
+    reply_server server(SOCK_STREAM, "x");
+    parse_tcp_ping_arg(&obj, server.target().c_str(), nullptr);
+    print_tcp_ping(&obj, buffer.data(), buffer.size());
+  }
+  free_tcp_ping(&obj);
+
+  const std::string text = buffer.data();
+  REQUIRE(!text.empty());
+  REQUIRE(std::all_of(text.begin(), text.end(),
+                      [](unsigned char c) { return std::isdigit(c) != 0; }));
 }
