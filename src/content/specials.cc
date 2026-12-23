@@ -487,6 +487,9 @@ struct special_node *new_special(char *buf, text_node_t t) {
   return current;
 }
 
+// new_special() writes two bytes: the marker and the null byte.
+static bool has_marker_space(unsigned int max_size) { return max_size >= 2; }
+
 #ifdef BUILD_GUI
 static void reserve_unavailable_special(char *buf, bool has_shell_history) {
   auto *output = display_output();
@@ -507,8 +510,9 @@ void new_gauge_in_shell(struct text_object *obj, char *p,
   static const char *gaugevals[] = {"_. ", "\\. ", " | ", " ./", " ._"};
   auto *g = static_cast<struct gauge *>(obj->special_data);
 
-  snprintf(p, p_max_size, "%s",
-           gaugevals[round_to_positive_int(usage * 4 / g->scale)]);
+  snprintf(
+      p, p_max_size, "%s",
+      gaugevals[std::min(round_to_positive_int(usage * 4 / g->scale), 4U)]);
 }
 
 #ifdef BUILD_GUI
@@ -533,7 +537,7 @@ void new_gauge(struct text_object *obj, char *p, unsigned int p_max_size,
                double usage) {
   auto *g = static_cast<struct gauge *>(obj->special_data);
 
-  if ((p_max_size == 0) || (g == nullptr)) { return; }
+  if (!has_marker_space(p_max_size) || (g == nullptr)) { return; }
 
   if (!std::isfinite(usage)) {
 #ifdef BUILD_GUI
@@ -567,7 +571,7 @@ void new_font(struct text_object *obj, char *p, unsigned int p_max_size) {
 
   if (display_output() == nullptr || !display_output()->graphical()) { return; }
 
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
 
   s = new_special(p, text_node_t::FONT);
 
@@ -643,16 +647,23 @@ void new_graph_in_shell(struct special_node *s, char *buf, int buf_max_size) {
   std::vector<std::string> tickitems;
   while (std::getline(ss, tickitem, ',')) { tickitems.push_back(tickitem); }
 
+  if (buf_max_size <= 0) { return; }
+  if (tickitems.empty()) {
+    *buf = '\0';
+    return;
+  }
+
   char *p = buf;
-  char *buf_max = buf + (sizeof(char) * buf_max_size);
+  char *buf_max = buf + buf_max_size - 1;  // leave room for the null byte
   double scale = (tickitems.size() - 1) / s->scale;
   for (int i = static_cast<int>(s->graph_data.size()) - 1; i >= 0; i--) {
-    const unsigned int v = round_to_positive_int(s->graph_data[i] * scale);
+    const size_t v = std::min<size_t>(
+        round_to_positive_int(s->graph_data[i] * scale), tickitems.size() - 1);
     const char *tick = tickitems[v].c_str();
     size_t itemlen = tickitems[v].size();
     for (unsigned int j = 0; j < itemlen; j++) {
-      *p++ = tick[j];
       if (p == buf_max) { goto graph_buf_end; }
+      *p++ = tick[j];
     }
   }
 graph_buf_end:
@@ -672,7 +683,7 @@ void new_graph(struct text_object *obj, char *buf, int buf_max_size,
   struct special_node *s = nullptr;
   auto *g = static_cast<struct graph *>(obj->special_data);
 
-  if ((g == nullptr) || (buf_max_size == 0)) { return; }
+  if ((g == nullptr) || !has_marker_space(buf_max_size)) { return; }
 
   if (!std::isfinite(val)) {
     reserve_unavailable_special(buf, true);
@@ -752,7 +763,7 @@ void new_hr(struct text_object *obj, char *p, unsigned int p_max_size) {
 
   if (display_output() == nullptr || !display_output()->graphical()) { return; }
 
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
 
   s = new_special(p, text_node_t::HORIZONTAL_LINE);
   s->width = dpi_scale(sh->width);
@@ -788,7 +799,7 @@ void new_stippled_hr(struct text_object *obj, char *p,
 
   if (display_output() == nullptr || !display_output()->graphical()) { return; }
 
-  if ((sh == nullptr) || (p_max_size == 0)) { return; }
+  if ((sh == nullptr) || !has_marker_space(p_max_size)) { return; }
 
   s = new_special(p, text_node_t::STIPPLED_HR);
 
@@ -803,19 +814,17 @@ void new_fg(struct text_object *obj, char *p, unsigned int p_max_size) {
   // Text is generated in update_text(), before draw_stuff() selects an active
   // output — so query the resolved set, not the thread-local active output.
   if (conky::output_enabled({conky::output_t::X11, conky::output_t::WAYLAND,
-                             conky::output_t::NCURSES})) {
+                             conky::output_t::NCURSES}) &&
+      has_marker_space(p_max_size)) {
     new_special(p, text_node_t::FG)->arg = obj->data.l;
   }
-  UNUSED(obj);
-  UNUSED(p);
-  UNUSED(p_max_size);
 }
 
 #ifdef BUILD_GUI
 void new_bg(struct text_object *obj, char *p, unsigned int p_max_size) {
   if (display_output() == nullptr || !display_output()->graphical()) { return; }
 
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
 
   new_special(p, text_node_t::BG)->arg = obj->data.l;
 }
@@ -831,9 +840,11 @@ static void new_bar_in_shell(struct text_object *obj, char *buffer,
   width = b->width;
   if (width == 0) { width = DEFAULT_BAR_WIDTH_NO_X; }
 
-  if (width > buf_max_size) { width = buf_max_size; }
+  // leave room for the null byte
+  width = std::min(width, buf_max_size - 1);
 
-  scaledusage = round_to_positive_int(usage * width / b->scale);
+  scaledusage =
+      std::min(round_to_positive_int(usage * width / b->scale), width);
 
   for (i = 0; i < scaledusage; i++) {
     buffer[i] = *(bar_fill.get(*state).c_str());
@@ -869,7 +880,7 @@ void new_bar(struct text_object *obj, char *p, unsigned int p_max_size,
              double usage) {
   auto *b = static_cast<struct bar *>(obj->special_data);
 
-  if ((p_max_size == 0) || (b == nullptr)) { return; }
+  if (!has_marker_space(p_max_size) || (b == nullptr)) { return; }
 
   if (!std::isfinite(usage)) {
 #ifdef BUILD_GUI
@@ -897,39 +908,39 @@ void new_bar(struct text_object *obj, char *p, unsigned int p_max_size,
 }
 
 void new_outline(struct text_object *obj, char *p, unsigned int p_max_size) {
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
   new_special(p, text_node_t::OUTLINE)->arg = obj->data.l;
 }
 
 void new_offset(struct text_object *obj, char *p, unsigned int p_max_size) {
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
   new_special(p, text_node_t::OFFSET)->arg = dpi_scale(obj->data.l);
 }
 
 void new_voffset(struct text_object *obj, char *p, unsigned int p_max_size) {
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
   new_special(p, text_node_t::VOFFSET)->arg = dpi_scale(obj->data.l);
 }
 
 void new_save_coordinates(struct text_object *obj, char *p,
                           unsigned int p_max_size) {
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
   new_special(p, text_node_t::SAVE_COORDINATES)->arg = obj->data.l;
 }
 
 void new_alignr(struct text_object *obj, char *p, unsigned int p_max_size) {
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
   new_special(p, text_node_t::ALIGNR)->arg = dpi_scale(obj->data.l);
 }
 
 // A positive offset pushes the text further left
 void new_alignc(struct text_object *obj, char *p, unsigned int p_max_size) {
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
   new_special(p, text_node_t::ALIGNC)->arg = dpi_scale(obj->data.l);
 }
 
 void new_goto(struct text_object *obj, char *p, unsigned int p_max_size) {
-  if (p_max_size == 0) { return; }
+  if (!has_marker_space(p_max_size)) { return; }
   new_special(p, text_node_t::GOTO)->arg = dpi_scale(obj->data.l);
 }
 
@@ -955,7 +966,7 @@ void new_tab(struct text_object *obj, char *p, unsigned int p_max_size) {
   struct special_node *s = nullptr;
   auto *t = static_cast<struct tab *>(obj->special_data);
 
-  if ((t == nullptr) || (p_max_size == 0)) { return; }
+  if ((t == nullptr) || !has_marker_space(p_max_size)) { return; }
 
   s = new_special(p, text_node_t::TAB);
   s->width = dpi_scale(t->width);
