@@ -26,6 +26,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  */
+#include <string>
 #include <vector>
 #include "../conky.h"
 #include "../core.h"
@@ -94,7 +95,7 @@ static unsigned int scroll_count_characters_to_right(
   unsigned int n = 0;
   unsigned int offset = sd->start;
 
-  while ('\0' != buf[offset] && offset < buf.size()) {
+  while (offset < buf.size() && '\0' != buf[offset]) {
     offset += scroll_character_length(buf[offset]);
     ++n;
   }
@@ -105,16 +106,13 @@ static unsigned int scroll_count_characters_to_right(
 static void scroll_scroll_left(struct scroll_data *sd,
                                const std::vector<char> &buf,
                                unsigned int amount) {
-  for (unsigned int i = 0; (i < amount) && (buf[sd->start] != '\0') &&
-                           (static_cast<unsigned int>(sd->start) < buf.size());
-       ++i) {
+  const int length = static_cast<int>(strlen(buf.data()));
+
+  for (unsigned int i = 0; i < amount && sd->start < length; ++i) {
     sd->start += scroll_character_length(buf[sd->start]);
   }
 
-  if (buf[sd->start] == 0 ||
-      static_cast<unsigned int>(sd->start) > strlen(buf.data())) {
-    sd->start = 0;
-  }
+  if (sd->start >= length) { sd->start = 0; }
 }
 
 static void scroll_scroll_right(struct scroll_data *sd,
@@ -237,53 +235,35 @@ void print_scroll(struct text_object *obj, char *p, unsigned int p_max_size) {
   // to show
   while (buf[sd->start] == SPECIAL_CHAR) { sd->start++; }
 
-  // place all chars that should be visible in p, including colorchanges
-  unsigned int visiblechars;
-  for (j = 0, visiblechars = 0; visiblechars < sd->show;) {
-    char c = buf[sd->start + j];
-    p[j] = c;
-    if (0 == c) { break; }
-
-    ++j;
-
-    if (SPECIAL_CHAR == c) {
+  // collect all chars that should be visible, including colorchanges
+  std::string visible;
+  unsigned int visiblechars = 0;
+  for (j = sd->start; visiblechars < sd->show && buf[j] != 0;) {
+    if (SPECIAL_CHAR == buf[j]) {
+      visible += buf[j++];
       ++visibcolorchanges;
-    } else {
-      int l = scroll_character_length(c);
-
-      while (--l != 0) {
-        p[j] = buf[sd->start + j];
-        ++j;
-      }
-
-      ++visiblechars;
+      continue;
     }
+
+    // the last character can be incomplete if the text was cut off
+    int l = scroll_character_length(buf[j]);
+    while (l-- > 0 && buf[j] != 0) { visible += buf[j++]; }
+    ++visiblechars;
   }
+  visible.append(sd->show - visiblechars, ' ');
 
-  for (; visiblechars < sd->show; j++, visiblechars++) { p[j] = ' '; }
-  p[j] = 0;
-
-  // count colorchanges in front of the visible part and place that many
-  // colorchanges in front of the visible part
+  // count colorchanges in front of the visible part
   for (j = 0; j < static_cast<unsigned>(sd->start); j++) {
     if (buf[j] == SPECIAL_CHAR) { frontcolorchanges++; }
   }
 
-  int pwithcolors_len = strlen(p) + 4 + colorchanges - visibcolorchanges;
-  char *pwithcolors = new char[pwithcolors_len];
-
-  for (j = 0; j < frontcolorchanges; j++) { pwithcolors[j] = SPECIAL_CHAR; }
-  pwithcolors[j] = 0;
-  strcat(pwithcolors, p);
-  unsigned int strend = strlen(pwithcolors);
-  // and place the colorchanges not in front or in the visible part behind the
-  // visible part
-  for (j = 0; j < colorchanges - frontcolorchanges - visibcolorchanges; j++) {
-    pwithcolors[strend + j] = SPECIAL_CHAR;
-  }
-  pwithcolors[strend + j] = 0;
-  strncpy(p, pwithcolors, p_max_size);
-  delete[] pwithcolors;
+  // place the colorchanges in front of the visible part before it, and those
+  // not in front or in the visible part behind it
+  std::string text(frontcolorchanges, SPECIAL_CHAR);
+  text += visible;
+  text.append(colorchanges - frontcolorchanges - visibcolorchanges,
+              SPECIAL_CHAR);
+  snprintf(p, p_max_size, "%s", text.c_str());
 
   // scroll
   if (sd->direction == SCROLL_LEFT) {
@@ -322,8 +302,12 @@ void print_scroll(struct text_object *obj, char *p, unsigned int p_max_size) {
 #ifdef BUILD_GUI
   // reset color when scroll is finished
   if (display_output() && display_output()->graphical()) {
-    new_special(p + strlen(p), text_node_t::FG)->arg =
-        sd->resetcolor.to_argb32();
+    const size_t length = strlen(p);
+    // the marker takes two bytes, including the null byte
+    if (length + 1 < p_max_size) {
+      new_special(p + length, text_node_t::FG)->arg =
+          sd->resetcolor.to_argb32();
+    }
   }
 #endif
 }
