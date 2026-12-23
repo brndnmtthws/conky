@@ -264,6 +264,23 @@ TEST_CASE("graph slot reuse across draw cycles") {
   }
 }
 
+TEST_CASE("scan_graph accepts colour names of any length",
+          "[security][graph]") {
+  state = std::make_unique<lua::state>();
+  conky::export_symbols(*state);
+  const std::string name(5000, 'x');
+
+  for (const std::string &size : {std::string(), std::string("10,20 ")}) {
+    for (const std::string &scale : {std::string(), std::string(" 5")}) {
+      const auto [graph, result] =
+          test_parse((size + name + " " + name + scale).c_str());
+      CHECK(result);
+      CHECK(graph.height == (size.empty() ? default_height : 10));
+      CHECK(graph.width == (size.empty() ? default_width : 20));
+    }
+  }
+}
+
 TEST_CASE("scan_command correctly parses input strings") {
   SECTION("parse commands") {
     const char *command_options[][2] = {{"\"foo bar\"", "foo bar"},

@@ -28,9 +28,13 @@
 
 #include "catch2/catch.hpp"
 
+#include <memory>
+#include <string>
+
 #include <config.h>
 #include <conky.h>
 #include <data/hardware/diskio.h>
+#include <lua/lua-config.hh>
 
 #if BUILD_X11
 TEST_CASE("diskiographval returns correct value") {
@@ -48,3 +52,19 @@ TEST_CASE("diskiographval returns correct value") {
   }
 }
 #endif
+
+TEST_CASE("diskio device names can be longer than their buffer",
+          "[security][diskio]") {
+  state = std::make_unique<lua::state>();
+  conky::export_symbols(*state);
+  clear_diskio_stats();
+
+  for (const char *prefix : {"", "/dev/", "label:", "partuuid:"}) {
+    const std::string name = prefix + std::string(1000, 'x');
+    auto *first = prepare_diskio_stat(name.c_str());
+    REQUIRE(first != nullptr);
+    CHECK(std::string(first->dev).size() < DEFAULT_TEXT_BUFFER_SIZE);
+    CHECK(prepare_diskio_stat(name.c_str()) == first);
+  }
+  clear_diskio_stats();
+}

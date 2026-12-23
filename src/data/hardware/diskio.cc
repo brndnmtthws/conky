@@ -72,16 +72,17 @@ struct diskio_stat *prepare_diskio_stat(const char *s) {
     snprintf(&(device_name[0]), text_buffer_size.get(*state),
              "/dev/disk/by-partuuid/%s", s + 9);
     rpbuf = realpath(&device_name[0], nullptr);
-    snprintf(rpbuf2, 255, "%s", rpbuf);
+    snprintf(rpbuf2, sizeof(rpbuf2), "%s",
+             rpbuf != nullptr ? rpbuf : &device_name[0]);
   } else {
     rpbuf = realpath(s, nullptr);
   }
 
   if (rpbuf != nullptr) {
-    strncpy(&device_s[0], rpbuf, text_buffer_size.get(*state));
+    snprintf(&device_s[0], device_s.size(), "%s", rpbuf);
     free(rpbuf);
   } else {
-    strncpy(&device_s[0], s, text_buffer_size.get(*state));
+    snprintf(&device_s[0], device_s.size(), "%s", s);
   }
 
 #if defined(__FreeBSD__) || defined(__DragonFly__) || defined(__linux__)
@@ -89,7 +90,7 @@ struct diskio_stat *prepare_diskio_stat(const char *s) {
     device_s.erase(device_s.begin(), device_s.begin() + 5);
   }
 #endif
-  strncpy(&(device_name[0]), &device_s[0], text_buffer_size.get(*state));
+  snprintf(&device_name[0], device_name.size(), "%s", &device_s[0]);
 
 #if !defined(__sun)
   /*
