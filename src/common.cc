@@ -1027,7 +1027,7 @@ static size_t read_github_data_cb(char *data, size_t size, size_t nmemb,
   static size_t x = 0;
   static unsigned int skip = 0U;
 
-  for (; *ptr; ptr++, z++) {
+  for (; z < sz && *ptr; ptr++, z++) {
     if (z + 4 < sz) { /* Verifying up to *(ptr+4) */
       if ('u' == *ptr && 'n' == *(ptr + 1) && 'r' == *(ptr + 2) &&
           'e' == *(ptr + 3)) { /* "unread" */
@@ -1068,6 +1068,7 @@ void print_github(struct text_object *obj, char *p, unsigned int p_max_size) {
   (void)obj;
   static char cached_result[256] = {""};
   static unsigned int last_update = 1U;
+  char result[sizeof(cached_result)] = "";
   CURL *curl = nullptr;
   CURLcode res;
   struct curl_slist *headers = nullptr;
@@ -1105,11 +1106,11 @@ void print_github(struct text_object *obj, char *p, unsigned int p_max_size) {
   curl_easy_setopt(curl, CURLOPT_USE_SSL, (long)CURLUSESSL_ALL);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, read_github_data_cb);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, p);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, result);
 
   res = curl_easy_perform(curl);
   if (CURLE_OK != res) { goto error; }
-  snprintf(cached_result, 255, "%s", p);
+  snprintf(cached_result, sizeof(cached_result), "%s", result);
   last_update = 60U;
 
 error:
@@ -1117,17 +1118,20 @@ error:
   if (nullptr != curl) { curl_easy_cleanup(curl); }
   curl_global_cleanup();
 
-  if (!isdigit(static_cast<unsigned char>(*p))) { last_update = 1U; }
+  snprintf(p, p_max_size, "%s", result);
+  if (!isdigit(static_cast<unsigned char>(*result))) { last_update = 1U; }
 }
 #endif /* BUILD_CURL */
 
 void print_to_bytes(struct text_object *obj, char *p, unsigned int p_max_size) {
   std::vector<char> buf(max_user_text.get(*state));
   long double bytes;
-  char unit[16];  // 16 because we can also have long names (like mega-bytes)
+  // 15 characters because we can also have long names (like mega-bytes), plus
+  // one to recognize names that are too long
+  char unit[17];
 
   generate_text_internal(&(buf[0]), max_user_text.get(*state), *obj->sub);
-  if (sscanf(&(buf[0]), "%Lf%s", &bytes, unit) == 2 && strlen(unit) < 16) {
+  if (sscanf(&(buf[0]), "%Lf%16s", &bytes, unit) == 2 && strlen(unit) < 16) {
     if (strncasecmp("b", unit, 1) == 0) {
       snprintf(&(buf[0]), max_user_text.get(*state), "%Lf", bytes);
     } else if (strncasecmp("k", unit, 1) == 0) {
