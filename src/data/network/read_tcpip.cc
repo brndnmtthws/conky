@@ -32,9 +32,11 @@
 #include <netinet/in.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cerrno>
 #include <cinttypes>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include "../../conky.h"
 #include "../../content/text_object.h"
@@ -57,7 +59,10 @@ void parse_read_tcpip_arg(struct text_object *obj, const char *arg,
       malloc(sizeof(struct read_tcpip_data)));
   memset(rtd, 0, sizeof(struct read_tcpip_data));
 
-  rtd->host = static_cast<char *>(malloc(text_buffer_size.get(*state)));
+  // the host can be as long as the whole argument
+  rtd->host = static_cast<char *>(
+      malloc(std::max(strlen(arg) + 1, sizeof("localhost"))));
+  rtd->host[0] = '\0';
   sscanf(arg, "%s", rtd->host);
   sscanf(arg + strlen(rtd->host), "%u", &(rtd->port));
   if (rtd->port == 0) {
