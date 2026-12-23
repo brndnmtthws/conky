@@ -61,7 +61,8 @@
 #endif
 
 #ifndef SOCK_CLOEXEC
-#define SOCK_CLOEXEC O_CLOEXEC
+// fcntl() sets the flag on systems without it
+#define SOCK_CLOEXEC 0
 #endif /* SOCK_CLOEXEC */
 
 /* (bits + 1) / 3 (plus the sign character) */
@@ -122,6 +123,7 @@ static int do_connect_fail(mpd_Connection *connection,
   int flags = fcntl(connection->sock, F_GETFL, 0);
 
   fcntl(connection->sock, F_SETFL, flags | O_NONBLOCK);
+  fcntl(connection->sock, F_SETFD, FD_CLOEXEC);
   return static_cast<int>(connect(connection->sock, serv_addr, addrlen) < 0 &&
                           errno != EINPROGRESS);
 }
@@ -363,16 +365,17 @@ static int mpd_parseWelcome(mpd_Connection *connection, const char *host,
   tmp = &output[strlen(MPD_WELCOME_MESSAGE)];
 
   for (i = 0; i < 3; i++) {
-    if (tmp != nullptr) { connection->version[i] = strtol(tmp, &test, 10); }
+    connection->version[i] = strtol(tmp, &test, 10);
 
-    if ((tmp == nullptr) || (test[0] != '.' && test[0] != '\0')) {
+    if (test[0] != '.' && test[0] != '\0') {
       snprintf(connection->errorStr, MPD_ERRORSTR_MAX_LENGTH,
                "error parsing version number at \"%s\"",
                &output[strlen(MPD_WELCOME_MESSAGE)]);
       connection->error = MPD_ERROR_NOTMPD;
       return 1;
     }
-    tmp = ++test;
+    // parts that are missing at the end count as zero
+    tmp = test[0] == '.' ? test + 1 : test;
   }
 
   return 0;
@@ -442,7 +445,7 @@ mpd_Connection *mpd_newConnection(const char *host, int port, float timeout) {
 
   *rt = '\0';
   output = strndup(connection->buffer, text_buffer_size.get(*state));
-  strncpy(connection->buffer, rt + 1, MPD_BUFFER_MAX_LENGTH);
+  memmove(connection->buffer, rt + 1, strlen(rt + 1) + 1);
   connection->buflen = strlen(connection->buffer);
 
   if (mpd_parseWelcome(connection, host, port, /* rt, */ output) == 0) {
@@ -627,7 +630,7 @@ static void mpd_getNextReturnElement(mpd_Connection *connection) {
     char *needle;
     int val;
 
-    strncpy(connection->errorStr, output, MPD_ERRORSTR_MAX_LENGTH);
+    snprintf(connection->errorStr, MPD_ERRORSTR_MAX_LENGTH, "%s", output);
     connection->error = MPD_ERROR_ACK;
     connection->errorCode = MPD_ACK_ERROR_UNK;
     connection->errorAt = MPD_ERROR_AT_UNK;

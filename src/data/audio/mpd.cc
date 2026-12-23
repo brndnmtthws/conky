@@ -161,7 +161,7 @@ void mpd_cb::work() {
                                mpd_port.get(*state), 10);
     }
 
-    if (static_cast<unsigned int>(!mpd_password.get(*state).empty()) != 0u) {
+    if (conn->error == 0 && !mpd_password.get(*state).empty()) {
       mpd_sendPasswordCommand(conn, mpd_password.get(*state).c_str());
       mpd_finishCommand(conn);
     }
