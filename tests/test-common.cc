@@ -70,6 +70,10 @@ std::string get_invalid_environment_variable_name() {
 TEST_CASE("to_real_path simplifies complex paths", "[to_real_path]") {
   REQUIRE(to_real_path("/a/b/c/../d/../../e") == "/a/e");
 }
+TEST_CASE("to_real_path keeps paths that can't be resolved", "[to_real_path]") {
+  const std::string path = "/" + std::string(1000, 'x');
+  REQUIRE(to_real_path(path) == path);
+}
 TEST_CASE("to_real_path resolves variables", "[to_real_path]") {
   REQUIRE(to_real_path("$HOME/test") == std::string(getenv("HOME")) + "/test");
 }

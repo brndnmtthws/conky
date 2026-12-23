@@ -120,11 +120,15 @@ struct fs_stat *prepare_fs_stat(const char *s) {
     }
   }
   /* new path */
+  if (strlen(s) >= sizeof(next->path)) {
+    LOG_WARNING("path is too long for fs stats, ignoring '{}'", s);
+    return nullptr;
+  }
   if (next == nullptr) {
     LOG_WARNING("too many fs stats (max {}), ignoring '{}'", MAX_FS_STATS, s);
     return nullptr;
   }
-  strncpy(next->path, s, DEFAULT_TEXT_BUFFER_SIZE);
+  snprintf(next->path, sizeof(next->path), "%s", s);
   next->set = 1;
   next->errored = 0;
   update_fs_stat(next);

@@ -275,12 +275,14 @@ static void update_user_time(char *tty) {
   if (*temp != 0) {
     free_and_zero(current_info->users.ctime);
     current_info->users.ctime = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.ctime, temp, text_buffer_size.get(*state));
+    snprintf(current_info->users.ctime, text_buffer_size.get(*state), "%s",
+             temp);
   } else {
     LOG_WARNING("failed to get user time for tty, using fallback");
     free_and_zero(current_info->users.ctime);
     current_info->users.ctime = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.ctime, "broken", text_buffer_size.get(*state));
+    snprintf(current_info->users.ctime, text_buffer_size.get(*state), "%s",
+             "broken");
   }
 }
 
@@ -293,12 +295,14 @@ int update_users(void) {
   if (*temp != 0) {
     free_and_zero(current_info->users.names);
     current_info->users.names = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.names, temp, text_buffer_size.get(*state));
+    snprintf(current_info->users.names, text_buffer_size.get(*state), "%s",
+             temp);
   } else {
     LOG_WARNING("no logged-in users found, using fallback");
     free_and_zero(current_info->users.names);
     current_info->users.names = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.names, "broken", text_buffer_size.get(*state));
+    snprintf(current_info->users.names, text_buffer_size.get(*state), "%s",
+             "broken");
   }
   user_num(&t);
   if (t != 0) {
@@ -312,24 +316,28 @@ int update_users(void) {
   if (*temp != 0) {
     free_and_zero(current_info->users.terms);
     current_info->users.terms = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.terms, temp, text_buffer_size.get(*state));
+    snprintf(current_info->users.terms, text_buffer_size.get(*state), "%s",
+             temp);
   } else {
     LOG_WARNING("no user terminals found, using fallback");
     free_and_zero(current_info->users.terms);
     current_info->users.terms = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.terms, "broken", text_buffer_size.get(*state));
+    snprintf(current_info->users.terms, text_buffer_size.get(*state), "%s",
+             "broken");
   }
   temp[0] = 0;
   user_time(temp, BUFLEN);
   if (*temp != 0) {
     free_and_zero(current_info->users.times);
     current_info->users.times = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.times, temp, text_buffer_size.get(*state));
+    snprintf(current_info->users.times, text_buffer_size.get(*state), "%s",
+             temp);
   } else {
     LOG_WARNING("no user login times found, using fallback");
     free_and_zero(current_info->users.times);
     current_info->users.times = (char *)malloc(text_buffer_size.get(*state));
-    strncpy(current_info->users.times, "broken", text_buffer_size.get(*state));
+    snprintf(current_info->users.times, text_buffer_size.get(*state), "%s",
+             "broken");
   }
   return 0;
 }

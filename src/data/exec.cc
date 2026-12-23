@@ -157,7 +157,7 @@ void exec_cb::work() {
     buf.append(b, length);
   }
 
-  if (*buf.rbegin() == '\n') { buf.resize(buf.size() - 1); }
+  if (!buf.empty() && buf.back() == '\n') { buf.pop_back(); }
 
   std::lock_guard<std::mutex> l(result_mutex);
   result = buf;
@@ -167,22 +167,16 @@ void exec_cb::work() {
 // string has to end with \0 and it's length should fit in a int
 #define BACKSPACE 8
 static void remove_deleted_chars(char *string, unsigned int p_max_size) {
-  int i = 0;
-  while (string[i] != 0) {
-    if (string[i] == BACKSPACE) {
-      if (i != 0) {
-        strncpy(&(string[i - 1]), &(string[i + 1]),
-                strnlen(string, p_max_size) - i + 1);
-        i--;
-      } else {
-        strncpy(&(string[i]), &(string[i + 1]),
-                strnlen(string, p_max_size) -
-                    i);  // necessary for ^H's at the start of a string
-      }
-    } else {
-      i++;
+  const size_t length = strnlen(string, p_max_size);
+  size_t kept = 0;
+  for (size_t i = 0; i < length; i++) {
+    if (string[i] != BACKSPACE) {
+      string[kept++] = string[i];
+    } else if (kept > 0) {
+      kept--;
     }
   }
+  if (kept < length) { string[kept] = '\0'; }
 }
 
 /**

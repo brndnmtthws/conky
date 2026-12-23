@@ -103,7 +103,8 @@ void connection_lost(void *p) {
   LOG_ERROR("xmms2 connection failed. {}", xmmsc_get_last_error(xmms2_conn));
 
   xmms_alloc(ptr);
-  strncpy(ptr->xmms2.status, "Disconnected", text_buffer_size.get(*state) - 1);
+  snprintf(ptr->xmms2.status, text_buffer_size.get(*state), "%s",
+           "Disconnected");
   ptr->xmms2.playlist[0] = '\0';
   ptr->xmms2.id = 0;
 }
@@ -141,31 +142,31 @@ int handle_curent_id(xmmsv_t *value, void *p) {
 
     if (xmmsv_dict_get(infos, "artist", &dict_entry) &&
         xmmsv_get_string(dict_entry, &charval))
-      strncpy(ptr->xmms2.artist, charval, text_buffer_size.get(*state) - 1);
+      snprintf(ptr->xmms2.artist, text_buffer_size.get(*state), "%s", charval);
 
     if (xmmsv_dict_get(infos, "title", &dict_entry) &&
         xmmsv_get_string(dict_entry, &charval))
-      strncpy(ptr->xmms2.title, charval, text_buffer_size.get(*state) - 1);
+      snprintf(ptr->xmms2.title, text_buffer_size.get(*state), "%s", charval);
 
     if (xmmsv_dict_get(infos, "album", &dict_entry) &&
         xmmsv_get_string(dict_entry, &charval))
-      strncpy(ptr->xmms2.album, charval, text_buffer_size.get(*state) - 1);
+      snprintf(ptr->xmms2.album, text_buffer_size.get(*state), "%s", charval);
 
     if (xmmsv_dict_get(infos, "genre", &dict_entry) &&
         xmmsv_get_string(dict_entry, &charval))
-      strncpy(ptr->xmms2.genre, charval, text_buffer_size.get(*state) - 1);
+      snprintf(ptr->xmms2.genre, text_buffer_size.get(*state), "%s", charval);
 
     if (xmmsv_dict_get(infos, "comment", &dict_entry) &&
         xmmsv_get_string(dict_entry, &charval))
-      strncpy(ptr->xmms2.comment, charval, text_buffer_size.get(*state) - 1);
+      snprintf(ptr->xmms2.comment, text_buffer_size.get(*state), "%s", charval);
 
     if (xmmsv_dict_get(infos, "url", &dict_entry) &&
         xmmsv_get_string(dict_entry, &charval))
-      strncpy(ptr->xmms2.url, charval, text_buffer_size.get(*state) - 1);
+      snprintf(ptr->xmms2.url, text_buffer_size.get(*state), "%s", charval);
 
     if (xmmsv_dict_get(infos, "date", &dict_entry) &&
         xmmsv_get_string(dict_entry, &charval))
-      strncpy(ptr->xmms2.date, charval, text_buffer_size.get(*state) - 1);
+      snprintf(ptr->xmms2.date, text_buffer_size.get(*state), "%s", charval);
 
     if (xmmsv_dict_get(infos, "tracknr", &dict_entry) &&
         xmmsv_get_int(dict_entry, &intval))
@@ -230,17 +231,21 @@ int handle_playback_state_change(xmmsv_t *value, void *p) {
   if (xmmsv_get_int(value, &pb_state)) {
     switch (pb_state) {
       case XMMS_PLAYBACK_STATUS_PLAY:
-        strncpy(ptr->xmms2.status, "Playing", text_buffer_size.get(*state) - 1);
+        snprintf(ptr->xmms2.status, text_buffer_size.get(*state), "%s",
+                 "Playing");
         break;
       case XMMS_PLAYBACK_STATUS_PAUSE:
-        strncpy(ptr->xmms2.status, "Paused", text_buffer_size.get(*state) - 1);
+        snprintf(ptr->xmms2.status, text_buffer_size.get(*state), "%s",
+                 "Paused");
         break;
       case XMMS_PLAYBACK_STATUS_STOP:
-        strncpy(ptr->xmms2.status, "Stopped", text_buffer_size.get(*state) - 1);
+        snprintf(ptr->xmms2.status, text_buffer_size.get(*state), "%s",
+                 "Stopped");
         ptr->xmms2.elapsed = ptr->xmms2.progress = ptr->xmms2.percent = 0;
         break;
       default:
-        strncpy(ptr->xmms2.status, "Unknown", text_buffer_size.get(*state) - 1);
+        snprintf(ptr->xmms2.status, text_buffer_size.get(*state), "%s",
+                 "Unknown");
     }
   }
   return TRUE;
@@ -261,7 +266,7 @@ int handle_playlist_loaded(xmmsv_t *value, void *p) {
   }
 
   if (xmmsv_get_string(value, &c)) {
-    strncpy(ptr->xmms2.playlist, c, text_buffer_size.get(*state) - 1);
+    snprintf(ptr->xmms2.playlist, text_buffer_size.get(*state), "%s", c);
   }
   return TRUE;
 }

@@ -80,12 +80,11 @@ void init_tailhead(const char *type, const char *arg, struct text_object *obj) {
   unsigned int args;
   auto ht = std::make_unique<headtail>();
 
-  std::unique_ptr<char[]> tmp(new char[DEFAULT_TEXT_BUFFER_SIZE]);
-  memset(tmp.get(), 0, DEFAULT_TEXT_BUFFER_SIZE);
+  // the path can be as long as the whole argument
+  auto tmp = std::make_unique<char[]>(strlen(arg) + 1);
 
   ht->max_uses = DEFAULT_MAX_HEADTAIL_USES;
 
-  // XXX: Buffer overflow ?
   args = sscanf(arg, "%s %d %d", tmp.get(), &ht->wantedlines, &ht->max_uses);
   if (args < 2 || args > 3) {
     COMMAND_ARG_ERR(

@@ -565,7 +565,7 @@ static struct _lua_notify_s *llua_notify_list_do_alloc(const char *name) {
   struct _lua_notify_s *ret =
       (struct _lua_notify_s *)malloc(sizeof(struct _lua_notify_s));
   memset(ret, 0, sizeof(struct _lua_notify_s));
-  strncpy(ret->name, name, DEFAULT_TEXT_BUFFER_SIZE);
+  snprintf(ret->name, sizeof(ret->name), "%s", name);
   return ret;
 }
 

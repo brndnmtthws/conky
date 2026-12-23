@@ -686,14 +686,14 @@ void update_wlan_stats(struct net_stat *ns) {
   /*
    * Setup
    */
-  memcpy(ns->essid, essid, sizeof(char)*strlen(essid));
+  snprintf(ns->essid, sizeof(ns->essid), "%s", essid);
   ns->channel = interface.wlanChannel.channelNumber;
-  memcpy(ns->freq, freq, sizeof(char)*strlen(freq));
-  memcpy(ns->bitrate, bitrate, sizeof(char)*strlen(bitrate));
-  memcpy(ns->mode, mode, sizeof(char)*strlen(mode));
+  snprintf(ns->freq, sizeof(ns->freq), "%s", freq);
+  snprintf(ns->bitrate, sizeof(ns->bitrate), "%s", bitrate);
+  snprintf(ns->mode, sizeof(ns->mode), "%s", mode);
   ns->link_qual = 0;
   ns->link_qual_max = 0;
-  memcpy(ns->ap, ap, sizeof(char)*strlen(ap));
+  snprintf(ns->ap, sizeof(ns->ap), "%s", ap);
 }
 
 #endif /* BUILD_WLAN */

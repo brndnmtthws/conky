@@ -178,7 +178,13 @@ expanded_file_path expand_file_path(const std::string &source,
   std::filesystem::path path = p.we_wordc ? p.we_wordv[0] : "";
   wordfree(&p);
   if (path.empty()) { return {}; }
-  auto canonical = std::filesystem::weakly_canonical(path);
+  std::error_code error;
+  auto canonical = std::filesystem::weakly_canonical(path, error);
+  if (error) {
+    // permission issues or a path that is too long
+    LOG_WARNING("can't canonicalize path '{}': {}", source, error.message());
+    canonical = path;
+  }
   return {std::move(canonical), std::move(path)};
 }
 #else

@@ -35,7 +35,7 @@
 #include "../logging.h"
 #include "config.h"
 
-#define ICONV_CODEPAGE_LENGTH 20
+#define ICONV_CODEPAGE_LENGTH 20  // the scan in init_iconv_start relies on it
 
 static long iconv_selected;
 static long iconv_count = 0;
@@ -43,9 +43,10 @@ static char iconv_converting = 0;
 static iconv_t **iconv_cd = 0;
 
 int register_iconv(iconv_t *new_iconv) {
-  iconv_cd = (void ***)realloc(iconv_cd, sizeof(iconv_t *) * (iconv_count + 1));
+  iconv_cd =
+      (iconv_t **)realloc(iconv_cd, sizeof(iconv_t *) * (iconv_count + 1));
   if (!iconv_cd) { SYSTEM_ERR("failed to allocate iconv descriptor array"); }
-  iconv_cd[iconv_count] = (void **)malloc(sizeof(iconv_t));
+  iconv_cd[iconv_count] = (iconv_t *)malloc(sizeof(iconv_t));
   if (!iconv_cd[iconv_count]) {
     SYSTEM_ERR("failed to allocate iconv descriptor");
   }
@@ -69,6 +70,8 @@ void free_iconv(struct text_object *obj) {
   }
   free(iconv_cd);
   iconv_cd = 0;
+  iconv_count = 0;
+  iconv_selected = 0;
 }
 
 void iconv_convert(size_t *a, char *buff_in, char *p, size_t p_max_size) {
@@ -82,7 +85,7 @@ void iconv_convert(size_t *a, char *buff_in, char *p, size_t p_max_size) {
   char *outptr = p;
 
   if (*a <= 0 || !iconv_converting || iconv_selected <= 0 ||
-      iconv_cd[iconv_selected - 1] == (iconv_t)(-1))
+      *iconv_cd[iconv_selected - 1] == (iconv_t)(-1))
     return;
 
   dummy1 = dummy2 = *a;
@@ -116,7 +119,7 @@ void init_iconv_start(struct text_object *obj, void *free_at_crash,
                     "you must stop your last iconv conversion before "
                     "starting another");
   }
-  if (sscanf(arg, "%s %s", iconv_from, iconv_to) != 2) {
+  if (sscanf(arg, "%19s %19s", iconv_from, iconv_to) != 2) {
     COMMAND_ARG_ERR("iconv_start",
                     "invalid arguments for iconv_start, expected: "
                     "<from_codepage> <to_codepage>");
