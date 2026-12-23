@@ -388,8 +388,8 @@ bool scan_graph(struct text_object *obj, const char *argstr, double defscale,
   g->width = default_graph_width.get(*state);
 
   /* [height], */
-  char comma;
-  if (sscanf(argstr, "%d%[,]", &g->height, &comma) == 2) { goto done; }
+  char comma[2];  // %[ also writes a terminating null byte
+  if (sscanf(argstr, "%d%1[,]", &g->height, comma) == 2) { goto done; }
   g->height = default_graph_height.get(*state);
 
   /* [color1] [color2] [scale] */
