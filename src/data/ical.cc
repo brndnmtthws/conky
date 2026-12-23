@@ -151,7 +151,6 @@ void parse_ical_args(struct text_object *obj, const char *arg,
   opaque->comps = allc;
   opaque->num = num;
   obj->data.opaque = opaque;
-  free(opaque);
 }
 
 void print_ical(struct text_object *obj, char *p, unsigned int p_max_size) {
@@ -170,9 +169,11 @@ void print_ical(struct text_object *obj, char *p, unsigned int p_max_size) {
       i++;
     }
   }
-  snprintf(p, p_max_size, "%s",
-           icalproperty_get_summary(icalcomponent_get_first_property(
-               ll_current->event, ICAL_SUMMARY_PROPERTY)));
+  // the summary is optional
+  icalproperty *summary = icalcomponent_get_first_property(
+      ll_current->event, ICAL_SUMMARY_PROPERTY);
+  if (!summary) return;
+  snprintf(p, p_max_size, "%s", icalproperty_get_summary(summary));
 }
 
 void free_ical(struct text_object *obj) {
