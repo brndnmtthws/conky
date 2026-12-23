@@ -37,6 +37,7 @@
 #include <unistd.h>
 #include <lua/lua-config.hh>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -44,6 +45,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -319,6 +321,33 @@ TEST_CASE("pid_environ reads values from /proc environ",
   print_pid_environ(&obj, buf.data(), static_cast<unsigned int>(buf.size()));
 
   REQUIRE(std::string(buf.data()) == expected);
+}
+
+TEST_CASE("pid links are truncated to the output buffer",
+          "[security][proc][pid_cwd][pid_exe]") {
+  ensure_lua_state();
+
+  const std::string pid_str = std::to_string(getpid());
+  sub_text_object sub(pid_str.c_str());
+  struct text_object obj{};
+  obj.sub = &sub.root;
+
+  const std::string exe = std::filesystem::read_symlink("/proc/self/exe");
+  const std::string cwd = std::filesystem::read_symlink("/proc/self/cwd");
+
+  // Sizes around the length of the link, where the null byte only just fits
+  // or does not. AddressSanitizer reports accesses past the internal buffer.
+  for (int extra : {-1, 0, 1, 2}) {
+    CAPTURE(extra);
+
+    std::vector<char> buf(exe.size() + extra);
+    print_pid_exe(&obj, buf.data(), buf.size());
+    REQUIRE(std::string(buf.data()) == exe.substr(0, buf.size() - 1));
+
+    buf.assign(std::max<int>(cwd.size() + extra, 1), 0);
+    print_pid_cwd(&obj, buf.data(), buf.size());
+    REQUIRE(std::string(buf.data()) == cwd.substr(0, buf.size() - 1));
+  }
 }
 
 TEST_CASE("pid_state_short returns the short state",
