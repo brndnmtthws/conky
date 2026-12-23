@@ -858,6 +858,8 @@ static void window_update_struts(window *window, int width, int height) {
   } else {
     // Normal windows anchor exactly where they're aligned.
     edge = static_cast<conky::screen_edge>(*text_align);
+    // Desktop widgets behave like wallpapers and ignore exclusive zones.
+    if (type == window_type::DESKTOP) { exclusive_zone = -1; }
   }
 
   window->shell->reserve_space(edge, exclusive_zone, gap_x.get(*state),
