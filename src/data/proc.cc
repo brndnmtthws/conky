@@ -120,7 +120,8 @@ void pid_readlink(const char *file, char *p, unsigned int p_max_size) {
   std::unique_ptr<char[]> buf(new char[p_max_size]);
 
   memset(buf.get(), 0, p_max_size);
-  if (readlink(file, buf.get(), p_max_size) >= 0) {
+  // readlink() does not add a terminating null byte, so leave room for it
+  if (readlink(file, buf.get(), p_max_size - 1) >= 0) {
     snprintf(p, p_max_size, "%s", buf.get());
   } else {
     LOG_ERROR("can't read '{}'", file);
@@ -193,20 +194,12 @@ void print_pid_cmdline(struct text_object *obj, char *p,
 }
 
 void print_pid_cwd(struct text_object *obj, char *p, unsigned int p_max_size) {
-  std::unique_ptr<char[]> buf(new char[p_max_size]);
-  int bytes_read;
   std::ostringstream pathstream;
   std::unique_ptr<char[]> objbuf(new char[max_user_text.get(*state)]);
 
   generate_text_internal(objbuf.get(), max_user_text.get(*state), *obj->sub);
   pathstream << PROCDIR "/" << objbuf.get() << "/cwd";
-  bytes_read = readlink(pathstream.str().c_str(), buf.get(), p_max_size);
-  if (bytes_read != -1) {
-    buf[bytes_read] = 0;
-    snprintf(p, p_max_size, "%s", buf.get());
-  } else {
-    LOG_ERROR("can't read '{}'", pathstream.str().c_str());
-  }
+  pid_readlink(pathstream.str().c_str(), p, p_max_size);
 }
 
 void print_pid_environ(struct text_object *obj, char *p,
