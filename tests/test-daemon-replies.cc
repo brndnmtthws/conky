@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <csignal>
 #include <functional>
 #include <future>
 #include <memory>
@@ -53,8 +54,10 @@
 #endif
 
 namespace {
-std::string print(void (*print_reply)(text_object *, char *, unsigned int)) {
+std::string print(void (*print_reply)(text_object *, char *, unsigned int),
+                  std::string arg = "") {
   struct text_object obj{};
+  if (!arg.empty()) { obj.data.s = arg.data(); }
   char buffer[64] = "";
   print_reply(&obj, buffer, sizeof(buffer));
   return buffer;
@@ -112,12 +115,13 @@ void send_text(int fd, const std::string &text) {
 }  // namespace
 
 #ifdef BUILD_HDDTEMP
-TEST_CASE("hddtemp replies can end early", "[security][hddtemp]") {
+TEST_CASE("hddtemp replies can have any length", "[security][hddtemp]") {
   const double saved_time = current_update_time;
   // Updates are at least five seconds apart, also between test sections.
   static double now = 1000.0;
   current_update_time = now += 10.0;
-  const auto reply = [](const std::string &text) {
+  const auto reply = [](const std::string &text,
+                        const std::string &drive = "") {
     test_server server([&text](int client) { send_text(client, text); });
     state = std::make_unique<lua::state>();
     conky::export_symbols(*state);
@@ -127,7 +131,7 @@ TEST_CASE("hddtemp replies can end early", "[security][hddtemp]") {
                           .c_str());
     state->call(0, 0);
     update_hddtemp();
-    return print(print_hddtemp);
+    return print(print_hddtemp, drive);
   };
 
   SECTION("complete") { REQUIRE(reply("|/dev/sda|Disk|38|C|") == "38"); }
@@ -135,6 +139,22 @@ TEST_CASE("hddtemp replies can end early", "[security][hddtemp]") {
     REQUIRE(reply("|/dev/sda|Disk|38|C") == "38");
   }
   SECTION("no unit") { REQUIRE(reply("|/dev/sda|Disk|38|") == "N/A"); }
+  SECTION("many drives") {
+    std::string text;
+    for (int i = 0; i < 100; ++i) {
+      text +=
+          "|/dev/sd" + std::to_string(i) + "|Disk|" + std::to_string(i) + "|C|";
+    }
+    REQUIRE(text.size() > 2048);
+    REQUIRE(reply(text, "/dev/sd99") == "99");
+  }
+  SECTION("too long") {
+    // The connection closes while the server is still sending.
+    const auto saved_handler = std::signal(SIGPIPE, SIG_IGN);
+    REQUIRE(reply("|/dev/sda|Disk|38|C|" + std::string(200000, 'x'),
+                  "/dev/sda") == "38");
+    std::signal(SIGPIPE, saved_handler);
+  }
   SECTION("no value") { REQUIRE(reply("|/dev/sda|Disk|") == "N/A"); }
 
   struct text_object obj{};

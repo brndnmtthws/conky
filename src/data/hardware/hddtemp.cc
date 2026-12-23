@@ -41,6 +41,9 @@
 
 #define BUFLEN 512
 
+/* enough for over a thousand drives */
+#define MAX_REPLY_SIZE 65536
+
 static conky::simple_config_setting<std::string> hddtemp_host("hddtemp_host",
                                                               "localhost",
                                                               false);
@@ -126,7 +129,9 @@ static char *fetch_hddtemp_output(void) {
   buf = (char *)malloc(buflen);
   while ((rlen = recv(sockfd, buf + offset, buflen - offset - 1, 0)) > 0) {
     offset += rlen;
-    if (buflen - offset < 1) {
+    /* leave room for the null byte and at least one more to receive */
+    if (buflen - offset < 2) {
+      if (buflen >= MAX_REPLY_SIZE) break;
       buflen += 1024;
       buf = (char *)realloc(buf, buflen);
     }
