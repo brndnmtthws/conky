@@ -349,7 +349,7 @@ bool scan_graph(struct text_object *obj, const char *argstr, double defscale,
   /* interpret the beginning(!) of the argument string as:
    * '[height],[width] [color1] [color2] [scale]'
    * This means parameters like -t and -l may not be in the beginning */
-  if (sscanf(argstr, "%d,%d %s %s %lf", &g->height, &g->width,
+  if (sscanf(argstr, "%d,%d %1023s %1023s %lf", &g->height, &g->width,
              first_colour_name, last_colour_name, &g->scale) == 5) {
     apply_graph_colours(g, first_colour_name, last_colour_name);
     goto done;
@@ -363,8 +363,8 @@ bool scan_graph(struct text_object *obj, const char *argstr, double defscale,
   /* [height],[width] [color1] [color2]
    * This could match as [height],[width] [scale] [-l | -t],
    * therfore we ensure last_colour_name is not TEMPGRAD or LOGGRAPH */
-  if (sscanf(argstr, "%d,%d %s %s", &g->height, &g->width, first_colour_name,
-             last_colour_name) == 4 &&
+  if (sscanf(argstr, "%d,%d %1023s %1023s", &g->height, &g->width,
+             first_colour_name, last_colour_name) == 4 &&
       strchr(last_colour_name, '-') == NULL) {
     apply_graph_colours(g, first_colour_name, last_colour_name);
     goto done;
@@ -393,7 +393,7 @@ bool scan_graph(struct text_object *obj, const char *argstr, double defscale,
   g->height = default_graph_height.get(*state);
 
   /* [color1] [color2] [scale] */
-  if (sscanf(argstr, "%s %s %lf", first_colour_name, last_colour_name,
+  if (sscanf(argstr, "%1023s %1023s %lf", first_colour_name, last_colour_name,
              &g->scale) == 3) {
     apply_graph_colours(g, first_colour_name, last_colour_name);
     goto done;
@@ -405,7 +405,8 @@ bool scan_graph(struct text_object *obj, const char *argstr, double defscale,
   /* [color1] [color2]
    * This could match as [scale] [-l | -t],
    * therfore we ensure last_colour_name is not TEMPGRAD or LOGGRAPH */
-  if (sscanf(argstr, "%s %s", first_colour_name, last_colour_name) == 2 &&
+  if (sscanf(argstr, "%1023s %1023s", first_colour_name, last_colour_name) ==
+          2 &&
       strchr(last_colour_name, '-') == NULL) {
     apply_graph_colours(g, first_colour_name, last_colour_name);
     goto done;
