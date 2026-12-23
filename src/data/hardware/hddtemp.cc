@@ -169,6 +169,8 @@ again:
   cval = ++p;
   if (!(p = strchr(p, line_s[0]))) goto out_fail;
   *(p++) = '\0';
+  /* the reply can end early */
+  if (!*p) goto out_fail;
   *unit = *(p++);
   *val = strtol(cval, &endptr, 10);
   if (*endptr) {
@@ -179,7 +181,7 @@ again:
   }
 
   /* preset p for next call */
-  p++;
+  if (*p) p++;
 
   return 0;
 out_fail:
