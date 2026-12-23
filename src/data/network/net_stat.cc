@@ -159,7 +159,8 @@ void parse_net_stat_arg(struct text_object *obj, const char *arg,
   if (0 == strncmp(arg, "${iface", 7)) {
     if (nullptr != arg_ptr) {
       for (; *arg_ptr; arg_ptr++) {
-        if (isdigit(static_cast<unsigned char>(*arg_ptr))) {
+        if (isdigit(static_cast<unsigned char>(*arg_ptr)) &&
+            buf_ptr < buf + sizeof(buf) - 1) {
           *buf_ptr++ = *arg_ptr;
           found = 1;
         }
@@ -691,7 +692,7 @@ void parse_nameserver_arg(struct text_object *obj, const char *arg) {
 
 void print_nameserver(struct text_object *obj, char *p,
                       unsigned int p_max_size) {
-  if (dns_data.nscount > obj->data.l) {
+  if (obj->data.l >= 0 && dns_data.nscount > obj->data.l) {
     snprintf(p, p_max_size, "%s", dns_data.ns_list[obj->data.l]);
   }
 }
