@@ -26,6 +26,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <mutex>
 #include "../../conky.h"
 #include "../../content/text_object.h"
 #include "../../logging.h"
@@ -35,16 +36,18 @@ struct ll_text {
   struct ll_text *next;
 };
 
+struct ctx {
+  std::mutex mutex;  // guards messages, which both threads use
+  char *chan{nullptr};
+  int max_msg_lines{0};
+  struct ll_text *messages{nullptr};
+};
+
 struct obj_irc {
   pthread_t *thread;
   irc_session_t *session;
   char *arg;
-};
-
-struct ctx {
-  char *chan;
-  int max_msg_lines;
-  struct ll_text *messages;
+  struct ctx context;
 };
 
 void ev_connected(irc_session_t *session, const char *, const char *,
@@ -56,6 +59,7 @@ void ev_connected(irc_session_t *session, const char *, const char *,
 }
 
 void addmessage(struct ctx *ctxptr, char *nick, const char *text) {
+  std::lock_guard<std::mutex> lock(ctxptr->mutex);
   struct ll_text *lastmsg = ctxptr->messages;
   struct ll_text *newmsg = (struct ll_text *)malloc(sizeof(struct ll_text));
   newmsg->text = (char *)malloc(strlen(nick) + strlen(text) + 4);  // 4 = ": \n"
@@ -93,19 +97,22 @@ void addmessage(struct ctx *ctxptr, char *nick, const char *text) {
 }
 
 void ev_talkinchan(irc_session_t *session, const char *, const char *origin,
-                   const char **params, unsigned int) {
+                   const char **params, unsigned int count) {
   char nickname[64];
   struct ctx *ctxptr = (struct ctx *)irc_get_ctx(session);
+
+  // the server can leave out both the sender and the text
+  if (origin == nullptr || count < 2 || params[1] == nullptr) { return; }
 
   irc_target_get_nick(origin, nickname, sizeof(nickname));
   addmessage(ctxptr, nickname, params[1]);
 }
 
 void ev_num(irc_session_t *session, unsigned int event, const char *,
-            const char **params, unsigned int) {
+            const char **params, unsigned int count) {
   char attachment[4] = "_00";
 
-  if (event == 433) {  // nick in use
+  if (event == 433 && count > 1 && params[1] != nullptr) {  // nick in use
     int len = strlen(params[1]) + 4;
     char *newnick = (char *)malloc(len);
     strncpy(newnick, params[1], len);
@@ -127,29 +134,22 @@ void ev_num(irc_session_t *session, unsigned int event, const char *,
 
 void *ircclient(void *ptr) {
   struct obj_irc *ircobj = (struct obj_irc *)ptr;
-  struct ctx *ctxptr = (struct ctx *)malloc(sizeof(struct ctx));
-  irc_callbacks_t callbacks;
+  struct ctx *ctxptr = &ircobj->context;
   char *server;
   char *strport;
+  char *saveptr;
   char *str_max_msg_lines;
   unsigned int port;
 
-  memset(&callbacks, 0, sizeof(callbacks));
-  callbacks.event_connect = ev_connected;
-  callbacks.event_channel = ev_talkinchan;
-  callbacks.event_numeric = ev_num;
-  ircobj->session = irc_create_session(&callbacks);
-  server = strtok(ircobj->arg, " ");
-  ctxptr->chan = strtok(nullptr, " ");
+  server = strtok_r(ircobj->arg, " ", &saveptr);
+  ctxptr->chan = strtok_r(nullptr, " ", &saveptr);
   if (!ctxptr->chan) { LOG_ERROR("irc: {}", IRCSYNTAX); }
-  str_max_msg_lines = strtok(nullptr, " ");
+  str_max_msg_lines = strtok_r(nullptr, " ", &saveptr);
   if (str_max_msg_lines) {
     ctxptr->max_msg_lines = strtol(str_max_msg_lines, nullptr, 10);
   }
-  ctxptr->messages = nullptr;
-  irc_set_ctx(ircobj->session, ctxptr);
-  server = strtok(server, ":");
-  strport = strtok(nullptr, ":");
+  server = strtok_r(server, ":", &saveptr);
+  strport = strtok_r(nullptr, ":", &saveptr);
   if (strport) {
     port = strtol(strport, nullptr, 10);
     if (port < 1 || port > 65535) port = IRCPORT;
@@ -176,15 +176,28 @@ void *ircclient(void *ptr) {
     }
   }
   free(ircobj->arg);
-  free(ctxptr);
   return nullptr;
 }
 
 void parse_irc_args(struct text_object *obj, const char *arg) {
-  struct obj_irc *opaque = (struct obj_irc *)malloc(sizeof(struct obj_irc));
+  irc_callbacks_t callbacks;
+  memset(&callbacks, 0, sizeof(callbacks));
+  callbacks.event_connect = ev_connected;
+  callbacks.event_channel = ev_talkinchan;
+  callbacks.event_numeric = ev_num;
+
+  auto *opaque = new obj_irc();
   opaque->thread = (pthread_t *)malloc(sizeof(pthread_t));
   srand(time(nullptr));
-  opaque->session = nullptr;
+  // create the session before the thread starts, both threads use it
+  opaque->session = irc_create_session(&callbacks);
+  if (opaque->session == nullptr) {
+    LOG_ERROR("irc: could not create a session");
+    free(opaque->thread);
+    delete opaque;
+    return;
+  }
+  irc_set_ctx(opaque->session, &opaque->context);
   opaque->arg = strdup(arg);
   pthread_create(opaque->thread, nullptr, ircclient, opaque);
   obj->data.opaque = opaque;
@@ -195,9 +208,10 @@ void print_irc(struct text_object *obj, char *p, unsigned int p_max_size) {
   struct ctx *ctxptr;
   struct ll_text *nextmsg, *curmsg;
 
-  if (!ircobj->session) return;
+  if (!ircobj) return;
   if (!irc_is_connected(ircobj->session)) return;
-  ctxptr = (struct ctx *)irc_get_ctx(ircobj->session);
+  ctxptr = &ircobj->context;
+  std::lock_guard<std::mutex> lock(ctxptr->mutex);
   curmsg = ctxptr->messages;
   while (curmsg) {
     nextmsg = curmsg->next;
@@ -214,20 +228,18 @@ void print_irc(struct text_object *obj, char *p, unsigned int p_max_size) {
 
 void free_irc(struct text_object *obj) {
   struct obj_irc *ircobj = (struct obj_irc *)obj->data.opaque;
-  struct ctx *ctxptr;
-  struct ll_text *nextmsg, *curmsg = nullptr;
+  struct ll_text *nextmsg, *curmsg;
 
-  if (ircobj->session) {
-    if (irc_is_connected(ircobj->session)) {
-      ctxptr = (struct ctx *)irc_get_ctx(ircobj->session);
-      curmsg = ctxptr->messages;
-      irc_disconnect(ircobj->session);
-    }
-    pthread_join(*(ircobj->thread), nullptr);
-    irc_destroy_session(ircobj->session);
-  }
+  if (!ircobj) return;
+  if (irc_is_connected(ircobj->session)) { irc_disconnect(ircobj->session); }
+  pthread_join(*(ircobj->thread), nullptr);
+  irc_destroy_session(ircobj->session);
+
+  // the thread is gone, so nothing adds messages anymore
+  curmsg = ircobj->context.messages;
   free(ircobj->thread);
-  free(obj->data.opaque);
+  delete ircobj;
+  obj->data.opaque = nullptr;
   while (curmsg) {
     nextmsg = curmsg->next;
     free(curmsg->text);
