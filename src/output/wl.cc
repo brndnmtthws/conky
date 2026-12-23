@@ -28,7 +28,7 @@
  */
 
 #include <config.h>
-#include <cstring>
+#include <cstdio>
 
 #include "../conky.h"
 #include "output-setting.hh"
@@ -42,7 +42,7 @@ __attribute__((weak)) void print_monitor(struct text_object *obj, char *p,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::WAYLAND)) {
-    strncpy(p, NOT_IN_WAYLAND, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_WAYLAND);
     return;
   }
   snprintf(p, p_max_size, "%d", -1);
@@ -54,7 +54,7 @@ __attribute__((weak)) void print_monitor_number(struct text_object *obj,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::WAYLAND)) {
-    strncpy(p, NOT_IN_WAYLAND, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_WAYLAND);
     return;
   }
   snprintf(p, p_max_size, "%d", -1);
@@ -65,7 +65,7 @@ __attribute__((weak)) void print_desktop(struct text_object *obj, char *p,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::WAYLAND)) {
-    strncpy(p, NOT_IN_WAYLAND, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_WAYLAND);
     return;
   }
   snprintf(p, p_max_size, "%d", -1);
@@ -77,7 +77,7 @@ __attribute__((weak)) void print_desktop_number(struct text_object *obj,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::WAYLAND)) {
-    strncpy(p, NOT_IN_WAYLAND, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_WAYLAND);
     return;
   }
   snprintf(p, p_max_size, "%d", -1);
@@ -88,9 +88,9 @@ __attribute__((weak)) void print_desktop_name(struct text_object *obj, char *p,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::WAYLAND)) {
-    strncpy(p, NOT_IN_WAYLAND, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_WAYLAND);
   } else {
-    strncpy(p, "NYI", p_max_size);
+    snprintf(p, p_max_size, "%s", "NYI");
   }
 }
 #endif
