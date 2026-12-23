@@ -227,7 +227,6 @@ static void update_mail_count(struct local_mail_s *mail) {
     DIR *dir;
     std::string dirname(mail->mbox);
     struct dirent *dirent;
-    char *mailflags;
 
     mail->mail_count = mail->new_mail_count = 0;
     mail->seen_mail_count = mail->unseen_mail_count = 0;
@@ -248,13 +247,9 @@ static void update_mail_count(struct local_mail_s *mail) {
       /* . and .. are skipped */
       if (dirent->d_name[0] != '.') {
         mail->mail_count++;
-        mailflags = strdup(dirent->d_name);
-        if (mailflags == nullptr) {
-          LOG_ERROR("malloc failed");
-          return;
-        }
-        strncpy(mailflags, strrchr(dirent->d_name, ','),
-                strlen(strrchr(dirent->d_name, ',')));
+        // the flags follow the last comma, as in "<unique name>:2,FS"
+        const char *mailflags = strrchr(dirent->d_name, ',');
+        if (mailflags == nullptr) { mailflags = ""; }
         if (strchr(mailflags, 'T') ==
             nullptr) { /* The message is not in the trash */
           if (strchr(mailflags, 'S') !=
@@ -285,7 +280,6 @@ static void update_mail_count(struct local_mail_s *mail) {
         } else {
           mail->trashed_mail_count++;
         }
-        free(mailflags);
       }
       dirent = readdir(dir);
     }
@@ -409,11 +403,11 @@ void parse_local_mail_args(struct text_object *obj, const char *arg) {
 
   if (arg == nullptr) {
     n1 = 9.5;
-    strncpy(mbox, current_mail_spool.get(*state).c_str(), sizeof(mbox));
+    snprintf(mbox, sizeof(mbox), "%s", current_mail_spool.get(*state).c_str());
   } else {
-    if (sscanf(arg, "%s %f", mbox, &n1) != 2) {
+    if (sscanf(arg, "%255s %f", mbox, &n1) != 2) {
       n1 = 9.5;
-      strncpy(mbox, arg, sizeof(mbox));
+      snprintf(mbox, sizeof(mbox), "%s", arg);
     }
   }
 
@@ -694,7 +688,9 @@ void imap_cb::check_status(char *recvbuf) {
   }
 
   reply += 2;
-  *strchr(reply, ')') = '\0';
+  char *end = strchr(reply, ')');
+  if (end == nullptr) { throw mail_fail("Unexpected response from server"); }
+  *end = '\0';
 
   std::lock_guard<std::mutex> lock(result_mutex);
   if (sscanf(reply, "MESSAGES %lu UNSEEN %lu", &result.messages,
@@ -725,9 +721,9 @@ void imap_cb::work() {
     int res;
     fd_set fdset;
 
-    if (ai == nullptr) { resolve_host(); }
-
+    sockfd = -1;
     try {
+      if (ai == nullptr) { resolve_host(); }
       sockfd = connect();
 
       command(sockfd, "", recvbuf, "* OK");
@@ -795,6 +791,7 @@ void imap_cb::work() {
           if ((numbytes = recv(sockfd, recvbuf, MAXDATASIZE - 1, 0)) == -1) {
             throw mail_fail("recv idling");
           }
+          if (numbytes == 0) { throw mail_fail("connection closed by server"); }
         } else {
           throw mail_fail("");
         }
@@ -812,10 +809,7 @@ void imap_cb::work() {
           }
           if (buf != nullptr) {
             // back up until we reach '*'
-            while (buf >= recvbuf && buf < (recvbuf + MAXDATASIZE) - 1 &&
-                   buf[0] != '*') {
-              buf--;
-            }
+            while (buf > recvbuf && buf[0] != '*') { buf--; }
             if (sscanf(buf, "* %lu EXISTS\r\n", &messages) == 1) {
               std::lock_guard<std::mutex> lock(result_mutex);
               if (result.messages != messages) {
@@ -832,10 +826,7 @@ void imap_cb::work() {
           }
           if (buf != nullptr) {
             // back up until we reach '*'
-            while (buf >= recvbuf && buf < (recvbuf + MAXDATASIZE) - 1 &&
-                   buf[0] != '*') {
-              buf--;
-            }
+            while (buf > recvbuf && buf[0] != '*') { buf--; }
             if (sscanf(buf, "* %lu RECENT\r\n", &recent) != 1) { recent = 0; }
           }
         }
@@ -870,7 +861,7 @@ void imap_cb::work() {
       }
     } catch (mail_fail &e) {
       if (sockfd != -1) { close(sockfd); }
-      freeaddrinfo(ai);
+      if (ai != nullptr) { freeaddrinfo(ai); }
       ai = nullptr;
 
       ++fail;
@@ -916,9 +907,9 @@ void pop3_cb::work() {
   unsigned long old_unseen = ULONG_MAX;
 
   while (fail < retries) {
-    if (ai == nullptr) { resolve_host(); }
-
+    sockfd = -1;
     try {
+      if (ai == nullptr) { resolve_host(); }
       sockfd = connect();
 
       command(sockfd, "", recvbuf, "+OK ");
@@ -934,6 +925,7 @@ void pop3_cb::work() {
       }
 
       command(sockfd, "QUIT\r\n", recvbuf, "+OK");
+      close(sockfd);
 
       if (get<MP_COMMAND>().length() > 1 && result.unseen > old_unseen &&
           system(get<MP_COMMAND>().c_str()) == -1) {
@@ -943,7 +935,7 @@ void pop3_cb::work() {
       return;
     } catch (mail_fail &e) {
       if (sockfd != -1) { close(sockfd); }
-      freeaddrinfo(ai);
+      if (ai != nullptr) { freeaddrinfo(ai); }
       ai = nullptr;
 
       ++fail;
