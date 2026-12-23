@@ -712,7 +712,9 @@ static void generate_text() {
 
   generate_text_internal(p, max_user_text.get(*state), global_root_object);
   unsigned int mw = max_text_width.get(*state);
-  unsigned int tbs = text_buffer_size.get(*state);
+  // text_buffer itself holds max_user_text bytes
+  unsigned int tbs =
+      std::min(text_buffer_size.get(*state), max_user_text.get(*state));
   if (mw > 0) {
     for (i = 0, j = 0; p[i] != 0; i++) {
       if (p[i] == '\n') {
