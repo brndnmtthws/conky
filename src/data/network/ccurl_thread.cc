@@ -188,7 +188,7 @@ void ccurl_process_info(char *p, int p_max_size, const std::string &uri,
   uint32_t period = std::max(lround(interval / active_update_interval()), 1l);
   auto cb = conky::register_cb<simple_curl_cb>(period, uri);
 
-  strncpy(p, cb->get_result_copy().c_str(), p_max_size);
+  snprintf(p, p_max_size, "%s", cb->get_result_copy().c_str());
 }
 
 void curl_parse_arg(struct text_object *obj, const char *arg) {

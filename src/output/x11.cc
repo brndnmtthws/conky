@@ -1433,7 +1433,7 @@ void print_monitor(struct text_object *obj, char *p, unsigned int p_max_size) {
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::X11)) {
-    strncpy(p, NOT_IN_X, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_X);
     return;
   }
   snprintf(p, p_max_size, "%d", XDefaultScreen(display));
@@ -1444,7 +1444,7 @@ void print_monitor_number(struct text_object *obj, char *p,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::X11)) {
-    strncpy(p, NOT_IN_X, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_X);
     return;
   }
   snprintf(p, p_max_size, "%d", XScreenCount(display));
@@ -1454,7 +1454,7 @@ void print_desktop(struct text_object *obj, char *p, unsigned int p_max_size) {
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::X11)) {
-    strncpy(p, NOT_IN_X, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_X);
     return;
   }
   snprintf(p, p_max_size, "%d", info.x11.desktop.current);
@@ -1465,7 +1465,7 @@ void print_desktop_number(struct text_object *obj, char *p,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::X11)) {
-    strncpy(p, NOT_IN_X, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_X);
     return;
   }
   snprintf(p, p_max_size, "%d", info.x11.desktop.number);
@@ -1476,9 +1476,9 @@ void print_desktop_name(struct text_object *obj, char *p,
   (void)obj;
 
   if (!conky::output_enabled(conky::output_t::X11)) {
-    strncpy(p, NOT_IN_X, p_max_size);
+    snprintf(p, p_max_size, "%s", NOT_IN_X);
   } else {
-    strncpy(p, info.x11.desktop.name.c_str(), p_max_size);
+    snprintf(p, p_max_size, "%s", info.x11.desktop.name.c_str());
   }
 }
 
