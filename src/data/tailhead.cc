@@ -30,6 +30,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <memory>
@@ -125,7 +126,8 @@ static void print_tailhead(const char *type, struct text_object *obj, char *p,
   }
   // use the buffer if possible
   if (ht->buffer != nullptr) {
-    strncpy(p, ht->buffer, p_max_size);
+    // p_max_size may be smaller than when the text was cached
+    snprintf(p, p_max_size, "%s", ht->buffer);
     ht->current_use++;
   } else {  // otherwise find the needed data
     if (stat(ht->logfile.c_str(), &st) == 0) {
@@ -133,14 +135,17 @@ static void print_tailhead(const char *type, struct text_object *obj, char *p,
         fd = open_fifo(ht->logfile.c_str(), &ht->reported);
         if (fd != -1) {
           if (strcmp(type, "head") == 0) {
-            for (i = 0; linescounted < ht->wantedlines; i++) {
+            // leave room for the terminating null byte
+            const int limit = static_cast<int>(p_max_size) - 1;
+            for (i = 0; i < limit && linescounted < ht->wantedlines; i++) {
               if (read(fd, p + i, 1) <= 0) { break; }
               if (p[i] == '\n') { linescounted++; }
             }
             p[i] = 0;
           } else if (strcmp(type, "tail") == 0) {
             i = read(fd, p, p_max_size - 1);
-            tailstring(p, i, ht->wantedlines);
+            // read() fails when a writer has the fifo open but sent nothing
+            tailstring(p, std::max(i, 0), ht->wantedlines);
           } else {
             CRIT_ERR(
                 "If you are seeing this then there is a bug in the code, "
