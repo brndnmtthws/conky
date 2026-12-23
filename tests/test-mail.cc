@@ -289,3 +289,54 @@ TEST_CASE("mail servers that do not resolve are not fatal",
           }) == "0");
   free_mail_obj(&obj);
 }
+
+TEST_CASE("IMAP folders work with and without quotes", "[security][mail]") {
+  configure();
+  const auto requested_folder = [](const std::string &option) {
+    std::string status;
+    test_server server([&status](int client) {
+      std::array<char, 512> request;
+      for (const char *line :
+           {"* OK ready\r\n", "* CAPABILITY IMAP4\r\nabc OK\r\n", "+ go\r\n",
+            "a1 OK\r\n", "* STATUS x (MESSAGES 3 UNSEEN 1)\r\na2 OK\r\n",
+            "a3 OK\r\n"}) {
+        send_text(client, line);
+        const ssize_t size = recv(client, request.data(), request.size(), 0);
+        if (size <= 0) { return; }
+        const std::string text(request.data(), size);
+        if (text.rfind("a2 ", 0) == 0) { status = text; }
+      }
+    });
+    struct text_object obj{};
+    parse_imap_mail_args(
+        &obj, ("127.0.0.1 user pass " + option + " -r 1 -p " + server.port())
+                  .c_str());
+    REQUIRE(obj.data.opaque != nullptr);
+    fetch(print_imap_unseen, &obj, "1", [&server] { server.wait(); });
+    free_mail_obj(&obj);
+    return status;
+  };
+
+  const std::string end = " (MESSAGES UNSEEN)\r\n";
+  CHECK(requested_folder("") == "a2 STATUS \"INBOX\"" + end);
+  CHECK(requested_folder("-f 'My Mail'") == "a2 STATUS \"My Mail\"" + end);
+  CHECK(requested_folder("-f Work") == "a2 STATUS \"Work\"" + end);
+}
+
+TEST_CASE("mail options without a closing quote are rejected",
+          "[security][mail]") {
+  configure();
+  struct text_object obj{};
+
+  SECTION("folder") {
+    parse_imap_mail_args(&obj, "127.0.0.1 user pass -f 'Work -p 1");
+  }
+  SECTION("IMAP command") {
+    parse_imap_mail_args(&obj, "127.0.0.1 user pass -e 'true -p 1");
+  }
+  SECTION("POP3 command") {
+    parse_pop3_mail_args(&obj, "127.0.0.1 user pass -e 'true -p 1");
+  }
+  REQUIRE(obj.data.opaque == nullptr);
+  REQUIRE(print(print_imap_unseen, &obj).empty());
+}

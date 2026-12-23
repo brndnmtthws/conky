@@ -55,7 +55,10 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <utility>
 
 #include "../../update-cb.hh"
 
@@ -458,6 +461,16 @@ namespace {
 enum mail_type { POP3_TYPE, IMAP_TYPE };
 }  // namespace
 
+// Reads the value of an option: either text in single quotes or one word.
+// Returns nothing if the closing quote is missing.
+static std::optional<std::string> parse_option_value(const char *value) {
+  if (*value != '\'') { return std::string(value, strcspn(value, " \t\n")); }
+
+  const char *end = strchr(++value, '\'');
+  if (end == nullptr) { return std::nullopt; }
+  return std::string(value, end);
+}
+
 std::unique_ptr<mail_param_ex> parse_mail_args(mail_type type,
                                                const char *arg) {
   using std::get;
@@ -526,26 +539,30 @@ std::unique_ptr<mail_param_ex> parse_mail_args(mail_type type,
     }
   }
   if (type == IMAP_TYPE) {
+    get<MP_FOLDER>(*mail) = "INBOX";  // default imap inbox
     tmp = const_cast<char *>(strstr(arg, "-f "));
     if (tmp != nullptr) {
-      int len = 0;
-      tmp += 3;
-      if (tmp[0] == '\'') {
-        len = strstr(tmp + 1, "'") - tmp - 1;
-        tmp++;
+      auto folder = parse_option_value(tmp + 3);
+      if (!folder) {
+        LOG_ERROR("mail folder after -f has no closing quote");
+        return nullptr;
       }
-      get<MP_FOLDER>(*mail).assign(tmp, len);
-    } else {
-      get<MP_FOLDER>(*mail) = "INBOX";  // default imap inbox
+      if (!folder->empty()) { get<MP_FOLDER>(*mail) = std::move(*folder); }
     }
   }
   tmp = const_cast<char *>(strstr(arg, "-e "));
   if (tmp != nullptr) {
-    int len = 0;
     tmp += 3;
-
-    if (tmp[0] == '\'') { len = strstr(tmp + 1, "'") - tmp - 1; }
-    get<MP_COMMAND>(*mail).assign(tmp + 1, len);
+    if (*tmp != '\'') {
+      LOG_WARNING("mail command after -e needs single quotes, ignoring it");
+    } else {
+      auto command = parse_option_value(tmp);
+      if (!command) {
+        LOG_ERROR("mail command after -e has no closing quote");
+        return nullptr;
+      }
+      get<MP_COMMAND>(*mail) = std::move(*command);
+    }
   }
 
   return mail;
