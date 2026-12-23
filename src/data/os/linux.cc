@@ -400,7 +400,7 @@ int update_gateway_info2(void) {
       for (z = 1; z < iface_len - 1 && strcmpreturn == 1; z++) {
         strcmpreturn = strcmp(iface, interfaces_arr[z]);
       }
-      if (strcmpreturn == 1) {
+      if (strcmpreturn == 1 && x < MAX_NET_INTERFACES) {
         snprintf(interfaces_arr[x++], iface_len, "%s", iface);
       }
     }
@@ -480,7 +480,9 @@ void print_gateway_iface2(struct text_object *obj, char *p,
   }
 
   z = strtol(obj->data.s, (char **)NULL, 10);
-  if ((iface_len - 1) > z) { snprintf(p, p_max_size, "%s", interfaces_arr[z]); }
+  if (z >= 0 && (iface_len - 1) > z) {
+    snprintf(p, p_max_size, "%s", interfaces_arr[z]);
+  }
 }
 
 void print_gateway_ip(struct text_object *obj, char *p,

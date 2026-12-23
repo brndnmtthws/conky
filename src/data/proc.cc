@@ -269,7 +269,8 @@ void print_pid_environ_list(struct text_object *obj, char *p,
       free(buf2);
       i = strlen(buf) + 1;
     }
-    buf[i - 1] = 0;
+    // the environment is empty for kernel threads, among others
+    if (i > 0) { buf[i - 1] = 0; }
     snprintf(p, p_max_size, "%s", buf);
     free(buf);
   }
