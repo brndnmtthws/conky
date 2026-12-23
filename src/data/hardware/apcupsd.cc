@@ -170,7 +170,7 @@ static void fill_item(PAPCUPSD_S apc, int field, const char *value,
 static int fill_items(int sock, PAPCUPSD_S apc) {
   char line[512];
   int len;
-  while ((len = get_line(sock, line, sizeof(line))) != 0) {
+  while ((len = get_line(sock, line, sizeof(line))) > 0) {
     // fill the right types in
     FILL("UPSNAME", APCUPSD_NAME, FALSE);
     FILL("MODEL", APCUPSD_MODEL, FALSE);
