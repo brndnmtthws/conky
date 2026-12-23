@@ -117,11 +117,11 @@ static void mbox_scan(char *args, char *output, size_t max_len) {
     /* encapsulated with "'s find first occurrence of " */
     if (args[strlen(args) - 1] == '"') {
       char *start;
-      strncpy(mbox_mail_spool, args, DEFAULT_TEXT_BUFFER_SIZE);
+      snprintf(mbox_mail_spool, sizeof(mbox_mail_spool), "%s", args);
       start = strchr(mbox_mail_spool, '"') + 1;
 
       start[(strrchr(mbox_mail_spool, '"') - start)] = '\0';
-      strncpy(mbox_mail_spool, start, DEFAULT_TEXT_BUFFER_SIZE);
+      memmove(mbox_mail_spool, start, strlen(start) + 1);
     } else {
       char *copy_args = strndup(args, text_buffer_size.get(*state));
       char *tmp = strtok(copy_args, " ");
@@ -132,7 +132,7 @@ static void mbox_scan(char *args, char *output, size_t max_len) {
         if (tmp != nullptr) { start = tmp; }
       }
       if (start != nullptr) {
-        strncpy(mbox_mail_spool, start, DEFAULT_TEXT_BUFFER_SIZE);
+        snprintf(mbox_mail_spool, sizeof(mbox_mail_spool), "%s", start);
       }
       free(copy_args);
     }
@@ -145,8 +145,8 @@ static void mbox_scan(char *args, char *output, size_t max_len) {
 
     /* allowing $MAIL in the config */
     if (strcmp(mbox_mail_spool, "$MAIL") == 0) {
-      strncpy(mbox_mail_spool, current_mail_spool.get(*state).c_str(),
-              DEFAULT_TEXT_BUFFER_SIZE);
+      snprintf(mbox_mail_spool, sizeof(mbox_mail_spool), "%s",
+               current_mail_spool.get(*state).c_str());
     }
 
     if (stat(mbox_mail_spool, &statbuf) != 0) {
@@ -254,7 +254,8 @@ static void mbox_scan(char *args, char *output, size_t max_len) {
     /* that covers ^From: and ^from: ^From:<tab> */
     if (strncmp(buf + 1, "rom:", 4) == 0) {
       i = 0;
-      u = 6; /* no "From: " string needed, so skip */
+      /* no "From: " string needed, so skip */
+      u = buf[5] == '\0' ? 5 : 6;
       while (1) {
         if (buf[u] == '"') { /* no quotes around names */
           u++;
@@ -302,7 +303,8 @@ static void mbox_scan(char *args, char *output, size_t max_len) {
     /* that covers ^Subject: and ^subject: and ^Subjec:<tab> */
     if (strncmp(buf + 1, "ubject:", 7) == 0) {
       i = 0;
-      u = 9; /* no "Subject: " string needed, so skip */
+      /* no "Subject: " string needed, so skip */
+      u = buf[8] == '\0' ? 8 : 9;
       while (1) {
         if (buf[u] == '\n') {
           curr->subject[i] = '\0';
@@ -348,7 +350,7 @@ static void mbox_scan(char *args, char *output, size_t max_len) {
     } else {
       snprintf(buf, text_buffer_size.get(*state), "%s", "\n");
     }
-    strncat(output, buf, max_len - strlen(output));
+    strncat(output, buf, max_len - strlen(output) - 1);
 
     tmp = curr->previous;
     free(curr->from);
