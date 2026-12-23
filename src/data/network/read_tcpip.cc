@@ -169,7 +169,7 @@ void print_read_tcpip(struct text_object *obj, char *p, int p_max_size,
   struct addrinfo *airesult, *rp;
   char portbuf[8];
 
-  if (rtd == nullptr) { return; }
+  if (rtd == nullptr || p_max_size <= 0) { return; }
 
   snprintf(portbuf, 8, "%u", rtd->port);
   if (getaddrinfo(rtd->host, portbuf, &hints, &airesult) != 0) {
@@ -206,7 +206,8 @@ void print_read_tcpip(struct text_object *obj, char *p, int p_max_size,
   tv.tv_sec = 1;
   tv.tv_usec = 0;
   if (select(sock + 1, &readfds, nullptr, nullptr, &tv) > 0) {
-    received = recv(sock, p, p_max_size, 0);
+    // leave room for the terminating null byte
+    received = recv(sock, p, p_max_size - 1, 0);
     if (received != -1) {
       p[received] = 0;
     } else {
