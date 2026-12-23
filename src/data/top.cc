@@ -476,12 +476,13 @@ static void print_top_name(struct text_object *obj, char *p,
 
   width = std::min(p_max_size,
                    static_cast<unsigned int>(top_name_width.get(*state)) + 1);
+  const auto size = std::min(p_max_size, static_cast<unsigned int>(width) + 1);
   if (top_name_verbose.get(*state)) {
     /* print the full command line */
-    snprintf(p, width + 1, "%-*s", width, td->list[td->num]->name);
+    snprintf(p, size, "%-*s", width, td->list[td->num]->name);
   } else {
     /* print only the basename (i.e. executable name) */
-    snprintf(p, width + 1, "%-*s", width, td->list[td->num]->basename);
+    snprintf(p, size, "%-*s", width, td->list[td->num]->basename);
   }
 }
 

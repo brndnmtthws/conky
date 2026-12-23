@@ -27,6 +27,8 @@
  *
  */
 
+#include <algorithm>
+#include <string>
 #include <vector>
 
 #include "../core.h"
@@ -100,7 +102,6 @@ void print_combine(struct text_object *obj, char *p, unsigned int p_max_size) {
   buf[0].resize(max_user_text.get(*state));
   buf[1].resize(max_user_text.get(*state));
   int i, j;
-  int p_len_remaining = p_max_size - 1;
   long longest = 0;
   int nextstart;
   int nr_rows[2];
@@ -147,27 +148,21 @@ void print_combine(struct text_object *obj, char *p, unsigned int p_max_size) {
     current[i]->next = nullptr;
     current[i] = ll_rows[i];
   }
-  for (j = 0; j < (nr_rows[0] > nr_rows[1] ? nr_rows[0] : nr_rows[1]); j++) {
+  // stop once p is full, the rest would be cut off anyway
+  std::string text;
+  for (j = 0; j < std::max(nr_rows[0], nr_rows[1]) && text.size() < p_max_size;
+       j++) {
+    i = 0;
     if (current[0] != nullptr) {
-      strncat(p, current[0]->row, p_len_remaining);
-      p_len_remaining -= strlen(current[0]->row);
+      text += current[0]->row;
       i = strlen(current[0]->row);
-    } else {
-      i = 0;
     }
-    while (i < longest) {
-      strncat(p, " ", p_len_remaining);
-      p_len_remaining -= 2;
-      i++;
-    }
+    if (i < longest) { text.append(longest - i, ' '); }
     if (current[1] != nullptr) {
-      p_len_remaining -= strlen(cd->seperation);
-      strncat(p, cd->seperation, p_len_remaining);
-      p_len_remaining -= strlen(current[1]->row);
-      strncat(p, current[1]->row, p_len_remaining);
+      text += cd->seperation;
+      text += current[1]->row;
     }
-    strncat(p, "\n", p_len_remaining);
-    p_len_remaining -= 2;
+    text += '\n';
 #ifdef HAVE_OPENMP
 #pragma omp parallel for schedule(dynamic, 10)
 #endif /* HAVE_OPENMP */
@@ -175,6 +170,7 @@ void print_combine(struct text_object *obj, char *p, unsigned int p_max_size) {
       if (current[i] != nullptr) { current[i] = current[i]->next; }
     }
   }
+  snprintf(p, p_max_size, "%s", text.c_str());
 #ifdef HAVE_OPENMP
 #pragma omp parallel for schedule(dynamic, 10)
 #endif /* HAVE_OPENMP */
