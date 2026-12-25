@@ -75,6 +75,7 @@
 #include "output-setting.hh"
 #include "wayland-dashes.hh"
 #include "wayland-display.hh"
+#include "wayland-graph.hh"
 #include "wl-shell.h"
 
 #include "../lua/fonts.h"
@@ -1653,6 +1654,17 @@ inline void do_rect(cairo_t *cr, int x, int y, int w, int h) {
 void display_output_wayland::draw_rect(int x, int y, int w, int h) {
   auto cr = global_window->cr.get();
   do_rect<false>(cr, x, y, w, h);
+}
+
+void display_output_wayland::draw_graph_border(int x, int y, int w, int h) {
+  adjust_coords(x, y);
+  draw_cairo_graph_border(global_window->cr.get(), x, y, w, h);
+}
+
+void display_output_wayland::draw_graph_bar(int x, int y1, int y2) {
+  const int delta = y2 - y1;
+  adjust_coords(x, y1);
+  draw_cairo_graph_bar(global_window->cr.get(), x, y1, y1 + delta);
 }
 
 void display_output_wayland::fill_rect(int x, int y, int w, int h) {
