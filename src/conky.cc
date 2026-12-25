@@ -1076,11 +1076,10 @@ static inline void draw_graph_bars(special_node *current,
                      : round_to_positive_int(static_cast<double>(by) + h -
                                              current->graph_data[j] * (h - 1) /
                                                  current->scale);
-  /* this is mugfugly, but it works */
   if (display_output()) {
-    display_output()->draw_line(
-        text_offset.x() + cur_x + i + 1, text_offset.y() + offsety1,
-        text_offset.x() + cur_x + i + 1, text_offset.y() + offsety2);
+    display_output()->draw_graph_bar(text_offset.x() + cur_x + i + 1,
+                                     text_offset.y() + offsety1,
+                                     text_offset.y() + offsety2);
   }
   ++j;
 }
@@ -1383,8 +1382,8 @@ int draw_each_line_inner(char *s, int special_index, int last_special_applied) {
             if (draw_graph_borders.get(*state)) {
               if (display_output()) {
                 display_output()->set_line_style(dpi_scale(1), true);
-                display_output()->draw_rect(text_offset.x() + cur_x,
-                                            text_offset.y() + by, w, h);
+                display_output()->draw_graph_border(text_offset.x() + cur_x,
+                                                    text_offset.y() + by, w, h);
               }
             }
             if (display_output()) display_output()->set_line_style(1, true);

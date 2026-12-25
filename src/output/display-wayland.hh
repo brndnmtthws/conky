@@ -62,6 +62,8 @@ class display_output_wayland : public display_output_base {
   virtual void set_dashes(char *);
   virtual void draw_line(int, int, int, int);
   virtual void draw_rect(int, int, int, int);
+  void draw_graph_border(int x, int y, int w, int h) override;
+  void draw_graph_bar(int x, int y1, int y2) override;
   virtual void fill_rect(int, int, int, int);
   virtual void draw_arc(int, int, int, int, int, int);
   virtual void move_win(int, int);

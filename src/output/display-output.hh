@@ -117,6 +117,12 @@ class display_output_base {
   virtual void set_dashes(char * /*s*/) {}
   virtual void draw_line(int /*x1*/, int /*y1*/, int /*x2*/, int /*y2*/) {}
   virtual void draw_rect(int /*x*/, int /*y*/, int /*w*/, int /*h*/) {}
+  virtual void draw_graph_border(int x, int y, int w, int h) {
+    draw_rect(x, y, w, h);
+  }
+  virtual void draw_graph_bar(int x, int y1, int y2) {
+    draw_line(x, y1, x, y2);
+  }
   virtual void fill_rect(int /*x*/, int /*y*/, int /*w*/, int /*h*/) {}
   virtual void draw_arc(int /*x*/, int /*y*/, int /*w*/, int /*h*/, int /*a1*/,
                         int /*a2*/) {}
