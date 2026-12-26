@@ -115,6 +115,11 @@ jobs:
         compiler:
           - clang
           - gcc
+        include:
+          - os: ubuntu-24.04
+            x11: OFF
+            wayland: ON
+            compiler: gcc-asan
     runs-on: ${{ matrix.os }}
     env:
       SCCACHE_KEY: sccache-linux-${{ matrix.os }}-${{ matrix.x11 }}-${{ matrix.wayland }}-${{ matrix.compiler }}
@@ -214,6 +219,14 @@ jobs:
 
           [[ "${MATRIX_COMPILER}" == gcc* ]] && CC=gcc
           [[ "${MATRIX_COMPILER}" == gcc* ]] && CXX=g++
+
+          if [[ "${MATRIX_COMPILER}" == gcc-asan ]]; then
+            asan_flags="-fsanitize=address -fno-omit-frame-pointer"
+            export CFLAGS="${CFLAGS:+$CFLAGS }$asan_flags"
+            export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$asan_flags"
+            # Skip leak checks for build tools and tests with process-lifetime allocations.
+            echo "ASAN_OPTIONS=detect_leaks=0" >> "$GITHUB_ENV"
+          fi
 
           # Enable librsvg by default, disable for older versions of Ubuntu
           # because we need librsvg>=2.52
