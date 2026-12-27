@@ -115,6 +115,11 @@ jobs:
         compiler:
           - clang
           - gcc
+        include:
+          - os: ubuntu-24.04
+            x11: OFF
+            wayland: ON
+            compiler: clang-asan
     runs-on: ${{ matrix.os }}
     env:
       SCCACHE_KEY: sccache-linux-${{ matrix.os }}-${{ matrix.x11 }}-${{ matrix.wayland }}-${{ matrix.compiler }}
@@ -139,7 +144,11 @@ jobs:
                 "$MATRIX_WAYLAND" == ON && "$MATRIX_COMPILER" == gcc ]]; then
             extra_packages+=(sway)
           fi
-          if [[ "$MATRIX_COMPILER" == clang ]]; then
+          if [[ "$MATRIX_COMPILER" == clang-asan ]]; then
+            # Ubuntu 24.04's libc++ 18 mismatches new/free for exception strings.
+            extra_packages+=(clang-20 libc++-20-dev libc++abi-20-dev libclang-rt-20-dev llvm-20)
+            echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
+          elif [[ "$MATRIX_COMPILER" == clang ]]; then
             extra_packages+=(clang libc++-dev libc++abi-dev)
           else
             extra_packages+=(gcc g++)
@@ -214,6 +223,13 @@ jobs:
 
           [[ "${MATRIX_COMPILER}" == gcc* ]] && CC=gcc
           [[ "${MATRIX_COMPILER}" == gcc* ]] && CXX=g++
+
+          if [[ "${MATRIX_COMPILER}" == clang-asan ]]; then
+            asan_flags="-fsanitize=address -fno-omit-frame-pointer"
+            export CFLAGS="${CFLAGS:+$CFLAGS }$asan_flags"
+            export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$asan_flags"
+            echo "ASAN_OPTIONS=detect_leaks=1" >> "$GITHUB_ENV"
+          fi
 
           # Enable librsvg by default, disable for older versions of Ubuntu
           # because we need librsvg>=2.52
