@@ -26,6 +26,8 @@
  *
  */
 
+#include <cstdlib>
+#include <memory>
 #include <tuple>
 #include "catch2/catch.hpp"
 
@@ -295,7 +297,10 @@ TEST_CASE("scan_command correctly parses input strings") {
                                         {"", ""}};
     for (auto [command, expected_parsed] : command_options) {
       auto [parsed, len] = scan_command(command);
-      REQUIRE(std::string(parsed) == expected_parsed);
+      const std::unique_ptr<char, decltype(&std::free)> result(parsed,
+                                                               &std::free);
+      REQUIRE(result != nullptr);
+      REQUIRE(std::string(result.get()) == expected_parsed);
       if (command[0] == '"') {
         REQUIRE(len == strlen(expected_parsed) + 2);
       } else {
