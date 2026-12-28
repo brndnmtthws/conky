@@ -777,8 +777,9 @@ bool handle_event(conky::display_output_x11 *surface, Display *display,
     Window child;
     bool positioned = XTranslateCoordinates(display, window.window, window.root,
                                             0, 0, &root_x, &root_y, &child);
+    const auto previous_size = window.geometry.size();
     if (configured && !stale &&
-        vec2i(attrs.width, attrs.height) != window.geometry.size()) {
+        vec2i(attrs.width, attrs.height) != previous_size) {
       if (window.geometry.size().surface() != 0) { fixed_size = 1; }
 
       /* clear old stuff before screwing up
@@ -801,6 +802,19 @@ bool handle_event(conky::display_output_x11 *surface, Display *display,
          (positioned &&
           vec2i(root_x, root_y) == window.pending_configure_position));
     if (configured && (!stale || observed)) {
+#if defined(BUILD_XDBE) && defined(BUILD_LUA_CAIRO_XLIB)
+      // Xdbe can replace the buffer without changing its drawable name.
+      // Cairo may already have drawn at the requested size before the WM
+      // applied it. Real events also reveal intermediate sizes when a burst
+      // of external resizes ends at the original geometry.
+      const bool resize_ack = window.pending_configure_request &&
+                              window.pending_configure_changes_size;
+      const bool size_event =
+          !ev.send_event && vec2i(ev.width, ev.height) != previous_size;
+      if ((resize_ack || size_event) && use_double_buffer.get(*state)) {
+        surface->invalidate_surface();
+      }
+#endif
       // We observed the requested size or accepted an external resize.
       // Even an old event can confirm that a no-op resize needs no further
       // acknowledgement, but cannot establish an external size mismatch.
