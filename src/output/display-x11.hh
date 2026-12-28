@@ -84,6 +84,10 @@ class display_output_x11 : public display_output_base {
   /// `BUILD_LUA_CAIRO_XLIB` is enabled, no-op otherwise.
   void update_surface();
 
+#ifdef BUILD_LUA_CAIRO_XLIB
+  void invalidate_surface() { current_surface.reset(); }
+#endif
+
   // X11-specific
  private:
 #ifdef BUILD_LUA_CAIRO_XLIB

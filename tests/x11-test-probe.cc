@@ -186,6 +186,13 @@ int main(int argc, char** argv) {
     int width = std::atoi(argv[3]), height = std::atoi(argv[4]);
     if (std::strcmp(argv[1], "--resize") == 0) {
       XResizeWindow(display, target, width, height);
+    } else if (std::strcmp(argv[1], "--resize-back") == 0) {
+      // Queue both notifications before Conky can query the geometry.
+      // Shrink away all the painted pixels before restoring the old size.
+      XGrabServer(display);
+      XResizeWindow(display, target, 1, 1);
+      XResizeWindow(display, target, width, height);
+      XUngrabServer(display);
     } else if (std::strcmp(argv[1], "--notify") == 0) {
       XEvent event{};
       event.xconfigure.type = ConfigureNotify;

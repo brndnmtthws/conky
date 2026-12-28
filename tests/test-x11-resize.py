@@ -212,27 +212,56 @@ class X11Resize(unittest.TestCase):
     def test_normal_grows_and_shrinks_after_obsolete_notification(self):
         self.grow_and_shrink_after_notification("normal")
 
-    @unittest.skipUnless(os.environ.get("CONKY_TEST_CAIRO_MODULES"),
-                         "requires the X11 Lua Cairo bindings")
-    def test_cairo_draws_into_new_area_after_external_resize(self):
+    def start_cairo(self, x, wait=True):
         script = self.path / "draw.lua"
-        script.write_text("""
+        script.write_text(f"""
 require 'cairo'
 function conky_draw()
     local surface = conky_surface()
     if not surface then return end
     local cr = cairo_create(surface)
     cairo_set_source_rgb(cr, 1, 0, 0)
-    cairo_rectangle(cr, 300, 20, 10, 10)
+    cairo_rectangle(cr, {x}, 20, 10, 10)
     cairo_fill(cr)
     cairo_destroy(cr)
+    io.stderr:write("rectangle drawn\\n")
 end
 """)
         modules = os.environ["CONKY_TEST_CAIRO_MODULES"]
         with mock.patch.dict(ENVIRONMENT, LUA_CPATH=f"{modules}/lib?.so;;"):
-            initial = self.start("normal", settings=(
+            return self.start("normal", wait=wait, settings=(
                 f"minimum_height=60, lua_load='{script}', lua_draw_hook_pre='draw',"
             ), text="")
+
+    @unittest.skipUnless(os.environ.get("CONKY_TEST_CAIRO_MODULES"),
+                         "requires the X11 Lua Cairo bindings")
+    def test_cairo_draws_after_delayed_initial_resize(self):
+        self.start_wm()
+        initial = self.start_cairo(20, wait=False)
+        request = self.wm_request()
+        self.assertEqual(request["id"], initial["id"])
+        self.assertLess(initial["width"], 20)
+        # Make sure Cairo has drawn to the old back buffer after Conky
+        # requested the new size, before the WM replaces the buffer.
+        marker = "rectangle drawn"
+        count = self.log_path.read_text().count(marker)
+        self.wait_for(lambda w: self.log_path.read_text().count(marker) > count)
+        self.wm_apply()
+        self.wait_for(lambda w: w["width"] == request["width"] and w["text"])
+
+    @unittest.skipUnless(os.environ.get("CONKY_TEST_CAIRO_MODULES"),
+                         "requires the X11 Lua Cairo bindings")
+    def test_cairo_draws_after_resize_back_to_original_size(self):
+        self.start_cairo(20)
+        initial = self.wait_for(lambda w: w["text"])
+        self.probe("--resize-back", initial["id"],
+                   initial["width"], initial["height"])
+        self.wait_for(lambda w: w["text"])
+
+    @unittest.skipUnless(os.environ.get("CONKY_TEST_CAIRO_MODULES"),
+                         "requires the X11 Lua Cairo bindings")
+    def test_cairo_draws_into_new_area_after_external_resize(self):
+        initial = self.start_cairo(300)
         self.assertLess(initial["width"], 300)
         self.assertFalse(initial["text"])
         self.probe("--resize", initial["id"], 400, 100)
